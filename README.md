@@ -1,3 +1,16 @@
+### Fork do projeto de IA da faculdade.
+- O projeto original gerava mapas proceduralmente.
+- Este fork utiliza mapas reais.
+
+
+
+-------------
+-------------
+-------------
+
+
+# README DO PROJETO ORIGINAL:
+
 ## Problema Do Caixeiro Viajante com algoritimo ACO
 ### Trabalho Materia de IA do Prof. Ney
 ### https://sortphy.github.io/caixeiro/
