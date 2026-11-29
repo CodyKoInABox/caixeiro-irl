@@ -40,6 +40,11 @@
   font-size: 15px;
 }
 
+.header-text p.fork-credit {
+  margin-top: 2px;
+  font-weight: bold;
+}
+
 .header-text a {
   color: #0066cc;
   text-decoration: none;
