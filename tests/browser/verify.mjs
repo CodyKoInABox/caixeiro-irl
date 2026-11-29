@@ -5,6 +5,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { mkdir } from 'node:fs/promises';
+import { OVERPASS_ENDPOINTS } from '../../js/overpass.js';
 
 const rootUrl = process.env.APP_URL || 'http://127.0.0.1:4173/';
 const subUrl = process.env.APP_SUB_URL || 'http://127.0.0.1:4174/caixeiro-irl/';
@@ -282,24 +283,113 @@ try {
   check('OSRM indisponível cai para haversine', fallback.metric.includes('linha reta') && fallback.hook === 'haversine' && /haversine|linha reta/i.test(fallback.banner), JSON.stringify(fallback));
   check('opção de ruas permanece marcada', fallback.radio === 'osrm');
 
-  const poiBefore = await page.evaluate(() => window.__caixeiro.points.length);
   await page.evaluate(() => window.__caixeiro.map.jumpTo({ center: [-73.9855, 40.758], zoom: 15 }));
   await page.selectOption('#poi-category', 'cafe');
-  let poi = { count: poiBefore, banner: '', button: false };
-  for (let attempt = 0; attempt < 3 && poi.count <= poiBefore; attempt += 1) {
-    await page.click('#poi-btn');
-    await page.waitForFunction(() => !document.getElementById('poi-btn').textContent.includes('Buscando'), null, { timeout: 20000 });
-    poi = await page.evaluate((previous) => ({
-      count: window.__caixeiro.points.length,
-      banner: document.querySelector('.banner[data-kind="poi"]')?.textContent || '',
-      button: document.getElementById('simulateBtn').disabled,
-    }), poiBefore);
-  }
-  if (poi.count > poiBefore) {
-    check('POIs adicionados', true, String(poi.count - poiBefore));
+  const overpassPattern = new RegExp(OVERPASS_ENDPOINTS.map((url) => url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'));
+  const cafeFixture = {
+    version: 0.6,
+    generator: 'Overpass API',
+    elements: [
+      { type: 'node', id: 101, lat: 40.7581, lon: -73.9856, tags: { amenity: 'cafe', name: 'Café da Broadway' } },
+      { type: 'node', id: 102, lat: 40.7592, lon: -73.9842, tags: { amenity: 'cafe', name: 'Joe Coffee' } },
+      { type: 'node', id: 103, lat: 40.7568, lon: -73.9868, tags: { amenity: 'cafe', name: 'Blue Bottle' } },
+      { type: 'node', id: 104, lat: 40.7575, lon: -73.9835, tags: { amenity: 'cafe' } },
+      { type: 'way', id: 205, center: { lat: 40.7601, lon: -73.9871 }, tags: { amenity: 'cafe', name: 'Cafeteria do Parque' } },
+    ],
+  };
+  let overpassMode = 'status502';
+  let overpassHits = 0;
+  await page.route(overpassPattern, async (route) => {
+    overpassHits += 1;
+    if (overpassMode === 'status502') {
+      await route.fulfill({ status: 502, contentType: 'text/plain', body: 'Gateway Timeout' });
+      return;
+    }
+    if (overpassMode === 'live') {
+      await route.continue();
+      return;
+    }
+    if (overpassMode === 'remark') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          remark: 'runtime error: Query timed out in "query" at line 1.',
+          elements: [],
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(cafeFixture),
+    });
+  });
+
+  const poiBefore = await page.evaluate(() => window.__caixeiro.points.length);
+  await page.click('#poi-btn');
+  await page.waitForFunction(() => !document.getElementById('poi-btn').textContent.includes('Buscando'), null, { timeout: 20000 });
+  const failed502 = await page.evaluate(() => ({
+    banner: document.querySelector('.banner[data-kind="poi"]')?.textContent || '',
+    count: window.__caixeiro.points.length,
+    button: document.getElementById('simulateBtn').disabled,
+  }));
+  check('Overpass 502 mostra falha', /Não foi possível buscar POIs/.test(failed502.banner) && !/Nenhum lugar/i.test(failed502.banner), failed502.banner);
+  check('Overpass 502 não adiciona ponto', failed502.count === poiBefore, `${poiBefore} -> ${failed502.count}`);
+  check('Overpass 502 deixa o restante usável', failed502.button === false);
+  check('Overpass 502 consulta os endpoints', overpassHits === 1, String(overpassHits));
+
+  overpassMode = 'success';
+  const hitsBeforeSuccess = overpassHits;
+  await page.click('#poi-btn');
+  await page.waitForFunction(() => window.__caixeiro.points.some((point) => point.name === 'Café da Broadway'), null, { timeout: 20000 });
+  const poiNames = ['Café da Broadway', 'Joe Coffee', 'Blue Bottle', 'Café sem nome', 'Cafeteria do Parque'];
+  const placed = await page.evaluate(async () => {
+    const list = document.getElementById('point-list').innerText;
+    const model = window.__caixeiro.points.map((point) => point.name);
+    const data = await window.__caixeiro.map.getSource('points').getData();
+    const onMap = (data.features || []).map((feature) => feature.properties?.name);
+    return { list, model, onMap };
+  });
+  check('POIs do fixture entram na lista', poiNames.every((name) => placed.list.includes(name)), placed.list);
+  check('POIs do fixture entram no mapa', poiNames.every((name) => placed.onMap.includes(name)), placed.onMap.join(', '));
+  check('POIs do fixture aumentam a contagem', placed.model.filter((name) => poiNames.includes(name)).length === poiNames.length);
+  check('fixture do Overpass fez uma consulta', overpassHits === hitsBeforeSuccess + 1, String(overpassHits));
+  await page.locator('.point-name', { hasText: 'Café da Broadway' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${shots}/desktop_pois.png` });
+
+  const hitsCached = overpassHits;
+  const countCached = placed.model.length;
+  await page.click('#poi-btn');
+  await page.waitForFunction(() => !document.getElementById('poi-btn').textContent.includes('Buscando'), null, { timeout: 20000 });
+  const afterCache = await page.evaluate(() => window.__caixeiro.points.length);
+  check('segunda busca de POIs usa cache', overpassHits === hitsCached && afterCache === countCached, `hits ${overpassHits} pontos ${afterCache}`);
+
+  await page.selectOption('#poi-category', 'school');
+  overpassMode = 'remark';
+  const hitsBeforeRemark = overpassHits;
+  await page.click('#poi-btn');
+  await page.waitForFunction(() => !document.getElementById('poi-btn').textContent.includes('Buscando'), null, { timeout: 20000 });
+  const remark = await page.evaluate(() => document.querySelector('.banner[data-kind="poi"]')?.textContent || '');
+  check('remark do Overpass mostra falha', /Não foi possível buscar POIs/.test(remark) && !/Nenhum lugar/i.test(remark), remark);
+  check('remark do Overpass consultou a rede', overpassHits === hitsBeforeRemark + 1, String(overpassHits));
+  await page.click('#poi-btn');
+  await page.waitForFunction(() => !document.getElementById('poi-btn').textContent.includes('Buscando'), null, { timeout: 20000 });
+  const remarkAgain = await page.evaluate(() => document.querySelector('.banner[data-kind="poi"]')?.textContent || '');
+  check('remark do Overpass não entra no cache', overpassHits === hitsBeforeRemark + 2 && !/Nenhum lugar/i.test(remarkAgain), `${overpassHits} ${remarkAgain}`);
+
+  overpassMode = 'live';
+  await page.selectOption('#poi-category', 'museum');
+  const realResponse = page.waitForResponse((response) => /overpass/i.test(response.url()), { timeout: 20000 }).catch((error) => error);
+  await page.click('#poi-btn');
+  await page.waitForFunction(() => !document.getElementById('poi-btn').textContent.includes('Buscando'), null, { timeout: 20000 });
+  const realResult = await realResponse;
+  if (typeof realResult?.status === 'function') {
+    const body = await realResult.text().catch(() => '');
+    notes.push(`Overpass real no navegador: HTTP ${realResult.status()} ${realResult.url()} ${body.replace(/\s+/g, ' ').trim().slice(0, 180)}`);
   } else {
-    notes.push(`POIs: ${poi.banner || 'sem aviso'}`);
-    check('POIs falhos mostram aviso e a página segue', /POI|preset|sorteie|Aproxime/i.test(poi.banner) && poi.button === false, poi.banner);
+    notes.push(`Overpass real no navegador: ${String(realResult?.message || realResult).slice(0, 240)}`);
   }
 
   const themeBefore = await page.evaluate(() => window.__caixeiro.style());
