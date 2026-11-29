@@ -9,7 +9,7 @@ export const POI_CATEGORIES = [
   { id: 'hospital', label: 'Hospitais', filter: '["amenity"="hospital"]', unnamed: 'Hospital sem nome' },
 ];
 
-const ENDPOINTS = [
+export const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://lz4.overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
@@ -127,6 +127,30 @@ function parseElements(elements, category) {
   return pois;
 }
 
+function overpassRemark(data) {
+  const value = data?.remark;
+  return typeof value === 'string' && value.trim() ? value.trim() : '';
+}
+
+/**
+ * Interpreta o JSON do Overpass. Um `remark` sem elemento útil é falha.
+ * Lista vazia sem remark é um resultado legítimo.
+ */
+export function parseOverpassResponse(data, category = POI_CATEGORIES[0]) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new OverpassError('network', 'resposta inválida');
+  }
+  const remark = overpassRemark(data);
+  if (!Array.isArray(data.elements)) {
+    throw new OverpassError(remark ? 'remark' : 'network', remark || 'resposta sem elementos');
+  }
+  const pois = parseElements(data.elements, category);
+  if (remark && pois.length === 0) {
+    throw new OverpassError('remark', remark);
+  }
+  return { pois };
+}
+
 export function createOverpass() {
   return {
     async search(categoryId, bounds) {
@@ -138,7 +162,7 @@ export function createOverpass() {
       const hit = cachedPois(key);
       if (hit) return hit;
 
-      const endpoint = ENDPOINTS[endpointCursor % ENDPOINTS.length];
+      const endpoint = OVERPASS_ENDPOINTS[endpointCursor % OVERPASS_ENDPOINTS.length];
       endpointCursor += 1;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12000);
@@ -154,8 +178,13 @@ export function createOverpass() {
           signal: controller.signal,
         });
         if (!response.ok) throw new OverpassError('network', `HTTP ${response.status}`);
-        const data = await response.json();
-        const pois = parseElements(data.elements, category);
+        let data;
+        try {
+          data = await response.json();
+        } catch {
+          throw new OverpassError('network', 'resposta inválida');
+        }
+        const { pois } = parseOverpassResponse(data, category);
         remember(key, pois);
         return pois;
       } catch (error) {
