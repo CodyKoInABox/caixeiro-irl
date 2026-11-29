@@ -1,0 +1,11 @@
+[
+  { "id": "manhattan", "file": "manhattan.json", "name": "Manhattan, Nova York" },
+  { "id": "rio", "file": "rio-de-janeiro.json", "name": "Rio de Janeiro" },
+  { "id": "sao-paulo", "file": "sao-paulo.json", "name": "São Paulo" },
+  { "id": "brasilia", "file": "brasilia.json", "name": "Brasília" },
+  { "id": "recife", "file": "recife.json", "name": "Recife" },
+  { "id": "belo-horizonte", "file": "belo-horizonte.json", "name": "Belo Horizonte" },
+  { "id": "paris", "file": "paris.json", "name": "Paris" },
+  { "id": "lisboa", "file": "lisboa.json", "name": "Lisboa" },
+  { "id": "toquio", "file": "toquio.json", "name": "Tóquio" }
+]
