@@ -1,202 +1,336 @@
-document.addEventListener('DOMContentLoaded', function() {
-  // Initial setup of edge hover effects
-  setupEdgeHoverEffects();
+import { formatKm } from './geo.js';
+import { PERF_FROM } from './places.js';
 
-  // Function to set up hover effects for all edges
-  function setupEdgeHoverEffects() {
-    document.querySelectorAll('.edge').forEach(edge => {
-      const line = edge.querySelector('.road');
-      
-      // Remove any existing listeners to prevent duplicates
-      edge.removeEventListener('mouseenter', handleEdgeMouseEnter);
-      edge.removeEventListener('mouseleave', handleEdgeMouseLeave);
-      
-      // Add new listeners
-      edge.addEventListener('mouseenter', handleEdgeMouseEnter);
-      edge.addEventListener('mouseleave', handleEdgeMouseLeave);
-    });
-  }
-  
-  // Handle edge mouse enter
-  function handleEdgeMouseEnter(event) {
-    const edge = event.currentTarget;
-    const line = edge.querySelector('.road');
-    
-    // Store original styles if not already stored
-    if (!line.dataset.originalStyles) {
-      const styles = getComputedStyle(line);
-      line.dataset.originalStyles = JSON.stringify({
-        stroke: line.style.stroke || styles.stroke,
-        strokeWidth: line.style.strokeWidth || styles.strokeWidth
-      });
-    }
-    
-    // Increase stroke width directly - preserving existing color
-    const currentWidth = parseFloat(getComputedStyle(line).strokeWidth);
-    line.style.strokeWidth = `${Math.max(currentWidth, 4)}px`;
-    
-    // Remove any classes that might interfere with colors
-    line.classList.remove('highlighted', 'road-hovered');
-    
-    // Dim all other roads by directly setting opacity and stroke-width
-    document.querySelectorAll('.road').forEach(road => {
-      if (road !== line) {
-        // Store original styles for other roads if not already stored
-        if (!road.dataset.originalStyles) {
-          const styles = getComputedStyle(road);
-          road.dataset.originalStyles = JSON.stringify({
-            opacity: road.style.opacity || styles.opacity || "1",
-            strokeWidth: road.style.strokeWidth || styles.strokeWidth
-          });
-        }
-        
-        // Apply dimming directly with inline styles
-        road.style.opacity = "0.3";
-        road.style.strokeWidth = "1px";
-        
-        // Remove any classes that might interfere
-        road.classList.remove('road-dimmed');
-      }
-    });
-    
-    // Show distance info
-    const from = edge.getAttribute('data-from');
-    const to = edge.getAttribute('data-to');
-    const dist = edge.getAttribute('data-distance');
-    document.getElementById('distance-info').textContent = `${from} → ${to} Distance: ${dist}`;
-  }
-  
-  // Handle edge mouse leave
-  function handleEdgeMouseLeave(event) {
-    const edge = event.currentTarget;
-    const line = edge.querySelector('.road');
-    
-    // Restore original styles from stored data
-    if (line.dataset.originalStyles) {
-      const originalStyles = JSON.parse(line.dataset.originalStyles);
-      if (originalStyles.stroke) line.style.stroke = originalStyles.stroke;
-      if (originalStyles.strokeWidth) line.style.strokeWidth = originalStyles.strokeWidth;
-      
-      // Clear stored data
-      delete line.dataset.originalStyles;
-    }
-    
-    // Restore all other roads
-    document.querySelectorAll('.road').forEach(road => {
-      if (road !== line && road.dataset.originalStyles) {
-        const originalStyles = JSON.parse(road.dataset.originalStyles);
-        if (originalStyles.opacity) road.style.opacity = originalStyles.opacity;
-        if (originalStyles.strokeWidth) road.style.strokeWidth = originalStyles.strokeWidth;
-        
-        // Clear stored data
-        delete road.dataset.originalStyles;
-      }
-    });
-    
-    // Clear distance info
-    document.getElementById('distance-info').textContent = '';
-  }
+export function createUI() {
+  const $ = (id) => document.getElementById(id);
+  const handlers = {};
+  const banners = $('banners');
+  const themeButton = $('theme-toggle');
+  const isolateButton = $('isolate-toggle');
+  const searchResults = $('search-results');
 
-  // Create ant SVG element
-  function createAnt(id) {
-    const svg = document.querySelector('svg');
-    const ant = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    ant.setAttribute('id', `ant-${id}`);
-    ant.setAttribute('r', '3');
-    ant.setAttribute('fill', '#ffcc00');
-    ant.setAttribute('stroke', '#333');
-    ant.setAttribute('stroke-width', '0.5');
-    svg.appendChild(ant);
-    return ant;
-  }
-
-  // Remove an ant from the SVG
-  function removeAnt(id) {
-    const ant = document.getElementById(`ant-${id}`);
-    if (ant) {
-      ant.remove();
-    }
-  }
-
-  // Get city position
-  function getCityPosition(cityId) {
-    const city = document.getElementById(cityId);
-    return {
-      x: parseFloat(city.getAttribute('cx')),
-      y: parseFloat(city.getAttribute('cy'))
-    };
-  }
-
-  // Move ant along path
-  async function moveAnt(antElement, startPos, endPos, duration = 500) {
-    return new Promise(resolve => {
-      const startTime = performance.now();
-      
-      function animate(time) {
-        const elapsed = time - startTime;
-        const progress = Math.min(elapsed / duration, 1);
-        
-        const x = startPos.x + (endPos.x - startPos.x) * progress;
-        const y = startPos.y + (endPos.y - startPos.y) * progress;
-        
-        antElement.setAttribute('cx', x);
-        antElement.setAttribute('cy', y);
-        
-        if (progress < 1) {
-          requestAnimationFrame(animate);
-        } else {
-          resolve();
-        }
-      }
-      
-      requestAnimationFrame(animate);
-    });
-  }
-
-  // Find edge element between two cities
-  function findEdgeElement(cityA, cityB) {
-    let edgeElement = null;
-    document.querySelectorAll('.edge').forEach(edge => {
-      const from = edge.getAttribute('data-from');
-      const to = edge.getAttribute('data-to');
-      if ((from === cityA && to === cityB) || (from === cityB && to === cityA)) {
-        edgeElement = edge;
-      }
-    });
-    return edgeElement;
-  }
-
-  // Update edge style based on pheromone level
-  function updateEdgeStyle(edge, pheromoneLevel) {
-    const roadElement = edge.querySelector('.road');
-    const normalizedLevel = Math.min(pheromoneLevel / 5, 1); // Adjust max level as needed
-    
-    const h = 120 - normalizedLevel * 120; // Hue: 120 (green) to 0 (red)
-    const s = 80; // Saturation
-    const l = 40 + normalizedLevel * 20; // Lightness
-    
-    roadElement.style.stroke = `hsl(${h}, ${s}%, ${l}%)`;
-    roadElement.style.strokeWidth = `${1 + normalizedLevel * 4}px`;
-  }
-
-  // Reset all edges to default style
-  function resetEdges() {
-    document.querySelectorAll('.road').forEach(road => {
-      road.style.stroke = '';
-      road.style.strokeWidth = '';
-      road.classList.remove('road-hovered', 'road-dimmed', 'highlighted');
-    });
-  }
-
-  // Expose UI functions to the global scope for use by main.js
-  window.UI = {
-    createAnt,
-    removeAnt,
-    getCityPosition,
-    moveAnt,
-    findEdgeElement,
-    updateEdgeStyle,
-    resetEdges,
-    setupEdgeHoverEffects
+  const fields = {
+    delay: $('delay-slider'),
+    alpha: $('alpha-slider'),
+    beta: $('beta-slider'),
+    iterations: $('iterations-slider'),
+    ants: $('ants-slider'),
+    evaporation: $('evaporation-slider'),
+    pheromone: $('pheromone-slider'),
+    best: $('best-path-toggle'),
+    full: $('full-speed-toggle'),
   };
-}); 
+
+  const outputs = {
+    delay: $('delay-value'),
+    alpha: $('alpha-value'),
+    beta: $('beta-value'),
+    iterations: $('iterations-value'),
+    ants: $('ants-value'),
+    evaporation: $('evaporation-value'),
+    pheromone: $('pheromone-value'),
+  };
+
+  function emit(name, ...args) {
+    handlers[name]?.(...args);
+  }
+
+  function formatSlider(name) {
+    const input = fields[name];
+    const value = Number(input.value);
+    if (name === 'delay') outputs[name].textContent = `${value.toLocaleString('pt-BR')} ms`;
+    else outputs[name].textContent = value.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+    return value;
+  }
+
+  function bindSlider(name, key) {
+    fields[name].addEventListener('input', () => {
+      emit('param', key, formatSlider(name));
+    });
+    formatSlider(name);
+  }
+
+  bindSlider('delay', 'delay');
+  bindSlider('alpha', 'alpha');
+  bindSlider('beta', 'beta');
+  bindSlider('iterations', 'iterations');
+  bindSlider('ants', 'ants');
+  bindSlider('evaporation', 'evaporation');
+  bindSlider('pheromone', 'pheromone');
+
+  fields.best.addEventListener('change', () => emit('param', 'reinforcement', fields.best.checked));
+  fields.full.addEventListener('change', () => emit('param', 'fullSpeed', fields.full.checked));
+
+  $('simulateBtn').addEventListener('click', () => emit('simulate'));
+  $('resetBtn').addEventListener('click', () => emit('reset'));
+  $('sample-btn').addEventListener('click', () => emit('sample'));
+  $('clear-btn').addEventListener('click', () => emit('clear'));
+  $('poi-btn').addEventListener('click', () => emit('poi'));
+  $('preset-btn').addEventListener('click', () => emit('preset', $('preset-select').value));
+  isolateButton.addEventListener('click', () => emit('isolate'));
+
+  const searchForm = $('search-form');
+  const searchInput = $('place-search');
+  searchForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    emit('search', searchInput.value, true);
+  });
+  searchInput.addEventListener('input', () => emit('search', searchInput.value, false));
+
+  document.querySelectorAll('input[name="metric"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (input.checked) emit('metric', input.value);
+    });
+  });
+
+  function systemScheme() {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+
+  function storedScheme() {
+    try {
+      const value = localStorage.getItem('color-scheme');
+      return value === 'light' || value === 'dark' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function renderedScheme() {
+    return storedScheme() || systemScheme();
+  }
+
+  function syncThemeButton() {
+    themeButton.setAttribute('aria-pressed', storedScheme() ? 'true' : 'false');
+  }
+
+  function applyRendered(next) {
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (next === systemScheme()) {
+      try {
+        localStorage.removeItem('color-scheme');
+      } catch {
+        /* segue sem gravar */
+      }
+      if (meta) meta.content = 'light dark';
+    } else {
+      try {
+        localStorage.setItem('color-scheme', next);
+      } catch {
+        /* segue sem gravar */
+      }
+      if (meta) meta.content = next;
+    }
+    syncThemeButton();
+    emit('theme', renderedScheme());
+  }
+
+  syncThemeButton();
+  themeButton.addEventListener('click', () => {
+    applyRendered(renderedScheme() === 'dark' ? 'light' : 'dark');
+  });
+
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (storedScheme()) return;
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta && meta.content !== 'light dark') meta.content = 'light dark';
+    syncThemeButton();
+    emit('theme', renderedScheme());
+  });
+
+  window.addEventListener('storage', (event) => {
+    if (event.key !== 'color-scheme') return;
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (!meta) return;
+    meta.content = event.newValue === 'light' || event.newValue === 'dark' ? event.newValue : 'light dark';
+    syncThemeButton();
+    emit('theme', renderedScheme());
+  });
+
+  return {
+    on(name, fn) {
+      handlers[name] = fn;
+    },
+    params() {
+      return {
+        alpha: Number(fields.alpha.value),
+        beta: Number(fields.beta.value),
+        rho: Number(fields.evaporation.value),
+        Q: Number(fields.pheromone.value),
+        numAnts: Number(fields.ants.value),
+        maxIterations: Number(fields.iterations.value),
+        iterationDelay: Number(fields.delay.value) * 1.5,
+        delayMs: Number(fields.delay.value),
+        bestPathReinforcement: fields.best.checked,
+        isFullSpeed: fields.full.checked,
+      };
+    },
+    setAnts(count) {
+      const ants = Math.max(1, Math.min(100, count));
+      fields.ants.value = String(ants);
+      formatSlider('ants');
+    },
+    sampleCount() {
+      const count = Number($('sample-count').value);
+      if (!Number.isFinite(count)) return 8;
+      return Math.max(1, Math.min(100, Math.round(count)));
+    },
+    poiCategory() {
+      return $('poi-category').value;
+    },
+    metricMode() {
+      return document.querySelector('input[name="metric"]:checked')?.value || 'haversine';
+    },
+    presetId() {
+      return $('preset-select').value;
+    },
+    setPresets(list, selected) {
+      const select = $('preset-select');
+      select.replaceChildren();
+      for (const item of list) {
+        const option = document.createElement('option');
+        option.value = item.id;
+        option.textContent = item.name;
+        if (item.id === selected) option.selected = true;
+        select.append(option);
+      }
+    },
+    setRunning(running) {
+      const button = $('simulateBtn');
+      button.disabled = running;
+      button.textContent = running ? 'Executando…' : 'Simular';
+      document.documentElement.dataset.sim = running ? 'run' : 'idle';
+    },
+    setPoiBusy(busy) {
+      const button = $('poi-btn');
+      button.disabled = busy;
+      button.textContent = busy ? 'Buscando…' : 'Buscar POIs na área visível';
+    },
+    setIteration(value) {
+      $('iteration').textContent = String(value);
+    },
+    setBest(km) {
+      $('best-distance').textContent = `${formatKm(km)} km`;
+    },
+    hasResult() {
+      return $('best-distance').textContent !== '—';
+    },
+    resetStats() {
+      $('iteration').textContent = '0';
+      $('best-distance').textContent = '—';
+    },
+    setMetric(metric) {
+      $('metric-label').textContent = metric === 'osrm' ? 'ruas' : 'linha reta';
+      document.documentElement.dataset.metric = metric === 'osrm' ? 'osrm' : 'haversine';
+    },
+    setIsolate(on) {
+      isolateButton.setAttribute('aria-pressed', on ? 'true' : 'false');
+      $('isolate-label').textContent = on ? 'Ver todas' : 'Só a melhor rota';
+      document.documentElement.dataset.isolate = on ? 'on' : 'off';
+    },
+    isIsolate() {
+      return isolateButton.getAttribute('aria-pressed') === 'true';
+    },
+    setLive(text) {
+      $('live-status').textContent = text;
+    },
+    setSpan(km) {
+      $('span-km').textContent = pointsSpan(km);
+    },
+    renderPoints(points) {
+      $('point-count').textContent = String(points.length);
+      const list = $('point-list');
+      list.replaceChildren();
+      if (!points.length) {
+        const empty = document.createElement('li');
+        empty.className = 'point-empty';
+        empty.textContent = 'Nenhum ponto ainda. Clique no mapa, carregue um preset ou sorteie.';
+        list.append(empty);
+        return;
+      }
+      for (const point of points) {
+        const item = document.createElement('li');
+        const name = document.createElement('span');
+        name.className = 'point-name';
+        name.textContent = point.name;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'quiet tiny';
+        button.textContent = 'Remover';
+        const hidden = document.createElement('span');
+        hidden.className = 'visually-hidden';
+        hidden.textContent = ` ${point.name}`;
+        button.append(hidden);
+        button.addEventListener('click', () => emit('remove', point.id));
+        item.append(name, button);
+        list.append(item);
+      }
+    },
+    setPerformance(count) {
+      const warning = $('perf-warning');
+      if (count < PERF_FROM) {
+        warning.hidden = true;
+        warning.textContent = '';
+        return;
+      }
+      const edges = (count * (count - 1)) / 2;
+      warning.hidden = false;
+      warning.textContent = `Há ${count} pontos e ${edges.toLocaleString('pt-BR')} arestas. Muitas arestas podem pesar no navegador e a simulação fica mais lenta. Você pode continuar.`;
+    },
+    banner(kind, message) {
+      let box = banners.querySelector(`[data-kind="${kind}"]`);
+      if (!box) {
+        box = document.createElement('div');
+        box.className = 'banner';
+        box.dataset.kind = kind;
+        box.setAttribute('role', 'alert');
+        const text = document.createElement('p');
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'quiet tiny';
+        close.textContent = 'Fechar';
+        const names = {
+          tiles: 'do mapa',
+          search: 'da busca',
+          poi: 'dos pontos de interesse',
+          route: 'das rotas',
+          points: 'dos pontos',
+        };
+        close.setAttribute('aria-label', `Fechar aviso ${names[kind] || ''}`.trim());
+        close.addEventListener('click', () => box.remove());
+        box.append(text, close);
+        banners.append(box);
+      }
+      box.querySelector('p').textContent = message;
+    },
+    showSearchResults(items, query) {
+      searchResults.replaceChildren();
+      if (!query || query.trim().length < 3) {
+        searchResults.hidden = true;
+        return;
+      }
+      searchResults.hidden = false;
+      if (!items.length) {
+        const item = document.createElement('li');
+        item.textContent = 'Nenhum lugar encontrado.';
+        searchResults.append(item);
+        return;
+      }
+      for (const place of items) {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'search-hit';
+        button.textContent = place.label;
+        button.addEventListener('click', () => emit('search-pick', place));
+        item.append(button);
+        searchResults.append(item);
+      }
+    },
+  };
+}
+
+function pointsSpan(km) {
+  if (!Number.isFinite(km) || km <= 0) return '—';
+  return `${formatKm(km)} km`;
+}
