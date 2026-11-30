@@ -438,6 +438,7 @@ document.addEventListener('DOMContentLoaded', function() {
       
       genWarningElement.textContent = '';
       generateMapBtn.disabled = true;
+      simulateBtn.disabled = true;
       setBusy(true);
       setProgress(0, `Gerando mapa com ${cityCount} cidades...`);
       await nextPaint();
@@ -472,6 +473,7 @@ document.addEventListener('DOMContentLoaded', function() {
       } finally {
         setBusy(false);
         generateMapBtn.disabled = false;
+        simulateBtn.disabled = isRunning;
       }
     }
   
