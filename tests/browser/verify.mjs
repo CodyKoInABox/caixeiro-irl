@@ -4,8 +4,10 @@
  * O Playwright é resolvido de PLAYWRIGHT_MODULE ou de /tmp/pw.
  */
 import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { OVERPASS_ENDPOINTS } from '../../js/overpass.js';
+import { distanceToGeometryMeters, geometryDeviationMeters } from '../../js/polyline.js';
 
 const rootUrl = process.env.APP_URL || 'http://127.0.0.1:4173/';
 const subUrl = process.env.APP_SUB_URL || 'http://127.0.0.1:4174/caixeiro-irl/';
@@ -440,6 +442,280 @@ try {
 }
 
 await context.close();
+
+await verifyStreets(browser, shots);
+
+async function verifyStreets(browser, shotDir) {
+  const fixture = readFileSync(new URL('../fixtures/midtown-roads.json', import.meta.url), 'utf8');
+  const probe = await probeOverpass();
+  notes.push(`Overpass ao vivo na verificação: ${probe}`);
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    colorScheme: 'light',
+    locale: 'pt-BR',
+  });
+  const page = await context.newPage();
+  const streetLogs = { page: [], console: [] };
+  watch(page, streetLogs);
+  let roadMode = 'fixture';
+  let osrmMode = 'real';
+  await page.route(/overpass/i, async (route) => {
+    const body = decodeURIComponent(route.request().postData() || '');
+    if (!body.includes('highway')) {
+      await route.continue();
+      return;
+    }
+    if (roadMode === 'fixture') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: fixture });
+      return;
+    }
+    await route.fulfill({ status: 502, contentType: 'text/plain', body: 'bad gateway' });
+  });
+  await page.route(/router\.project-osrm\.org/i, async (route) => {
+    if (osrmMode === 'real') {
+      await route.continue();
+      return;
+    }
+    if (osrmMode === 'mock') {
+      await fulfillOsrm(route);
+      return;
+    }
+    await route.abort('failed');
+  });
+
+  const corners = [
+    { name: 'Sudoeste', lng: -73.9878881, lat: 40.7547554 },
+    { name: 'Sudeste', lng: -73.9827118, lat: 40.7567712 },
+    { name: 'Centro', lng: -73.9855335, lat: 40.7579634 },
+    { name: 'Norte', lng: -73.9840983, lat: 40.7614503 },
+  ];
+
+  try {
+    await page.goto(rootUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await waitReady(page);
+    await armCorners(page, corners);
+    await page.locator('#metric-osrm').check();
+    await setSlider(page, 'iterations-slider', 2);
+    await setSlider(page, 'ants-slider', 2);
+    await setSlider(page, 'delay-slider', 280);
+    const antsSeen = page.waitForFunction(() => window.__caixeiro.antCount() > 0, null, { timeout: 20000 });
+    await page.click('#simulateBtn');
+    await antsSeen;
+    const samples = [];
+    for (let index = 0; index < 6; index += 1) {
+      samples.push(await page.evaluate(() => ({
+        ants: window.__caixeiro.antPositions(),
+        edges: window.__caixeiro.edgeIds().map((id) => window.__caixeiro.edgeGeometry(id)),
+      })));
+      await page.waitForTimeout(90);
+    }
+    await page.screenshot({ path: `${shotDir}/desktop_ruas.png` });
+    await page.waitForFunction(() => !window.__caixeiro.running && document.getElementById('best-distance').textContent !== '—', null, { timeout: 30000 });
+    const osm = await page.evaluate(async () => {
+      const bestData = await window.__caixeiro.map.getSource('best-route').getData();
+      const edges = window.__caixeiro.edgeIds().map((id) => window.__caixeiro.edgeGeometry(id));
+      let level = false;
+      let best = false;
+      for (const id of window.__caixeiro.edgeIds()) {
+        const state = window.__caixeiro.edgeState(id) || {};
+        if ((state.level || 0) > 0) level = true;
+        if (state.best) best = true;
+      }
+      return {
+        metric: document.getElementById('metric-label').textContent,
+        source: document.getElementById('road-source').textContent,
+        hook: window.__caixeiro.metric,
+        edges,
+        best: bestData.features?.[0]?.geometry || null,
+        level,
+        bestState: best,
+      };
+    });
+    const bentEdges = osm.edges.filter((geometry) => geometryDeviationMeters(geometry) > 25);
+    let onStreet = 0;
+    let midStreet = 0;
+    for (const sample of samples) {
+      for (const ant of sample.ants) {
+        const distance = Math.min(...sample.edges.map((geometry) => distanceToGeometryMeters(ant.lng, ant.lat, geometry)));
+        if (distance < 8) onStreet += 1;
+        const awayFromCorners = corners.every((corner) => {
+          const dx = (ant.lng - corner.lng) * 85000;
+          const dy = (ant.lat - corner.lat) * 111000;
+          return Math.hypot(dx, dy) > 18;
+        });
+        if (distance < 8 && awayFromCorners) midStreet += 1;
+      }
+    }
+    check('malha OSM na barra de estado', osm.metric.includes('malha OSM') && osm.source.includes('ordem: malha OSM') && osm.hook === 'osm', JSON.stringify({ metric: osm.metric, source: osm.source, hook: osm.hook }));
+    check('arestas da malha não são retas', bentEdges.length > 0, `curvas ${bentEdges.length}`);
+    check('melhor rota da malha acompanha a rua', geometryDeviationMeters(osm.best) > 25, JSON.stringify(osm.best?.type));
+    check('formiga permanece na polilinha', onStreet > 0 && midStreet > 0, `sobre ${onStreet}, no meio ${midStreet}`);
+    check('feromônio da malha no feature-state', osm.level && osm.bestState);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(400);
+    const mobile = await page.evaluate(() => ({
+      scroll: document.documentElement.scrollWidth,
+      client: document.documentElement.clientWidth,
+      body: document.body.scrollWidth,
+      mapTop: document.querySelector('.map-wrap').getBoundingClientRect().top,
+      mapHeight: document.querySelector('.map-wrap').getBoundingClientRect().height,
+      panelTop: document.querySelector('.panel').getBoundingClientRect().top,
+    }));
+    check('ruas no mobile sem scroll horizontal', mobile.scroll <= mobile.client + 1 && mobile.body <= mobile.client + 1, JSON.stringify(mobile));
+    check('ruas no mobile com o mapa acima do painel', mobile.panelTop >= mobile.mapTop + mobile.mapHeight - 2, JSON.stringify(mobile));
+    await page.screenshot({ path: `${shotDir}/mobile_ruas.png` });
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    roadMode = 'down';
+    osrmMode = 'real';
+    await dropRoadCache(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitReady(page);
+    await armCorners(page, corners);
+    await page.locator('#metric-osrm').check();
+    await setSlider(page, 'iterations-slider', 1);
+    await setSlider(page, 'ants-slider', 1);
+    await setSlider(page, 'delay-slider', 40);
+    await page.locator('#full-speed-toggle').check();
+    await page.click('#simulateBtn');
+    await page.waitForFunction(() => !window.__caixeiro.running && document.getElementById('best-distance').textContent !== '—', null, { timeout: 45000 });
+    let osrm = await roadStatus(page);
+    if (osrm.hook !== 'osrm') {
+      notes.push(`OSRM real não assumiu a métrica: ${JSON.stringify({ metric: osrm.metric, source: osrm.source, hook: osrm.hook, banner: osrm.banner })}`);
+      osrmMode = 'mock';
+      await dropRoadCache(page);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await waitReady(page);
+      await armCorners(page, corners);
+      await page.locator('#metric-osrm').check();
+      await setSlider(page, 'iterations-slider', 1);
+      await setSlider(page, 'ants-slider', 1);
+      await setSlider(page, 'delay-slider', 20);
+      await page.locator('#full-speed-toggle').check();
+      await page.click('#simulateBtn');
+      await page.waitForFunction(() => !window.__caixeiro.running && document.getElementById('best-distance').textContent !== '—', null, { timeout: 20000 });
+      osrm = await roadStatus(page);
+    }
+    const osrmBent = osrm.edges.filter((geometry) => geometryDeviationMeters(geometry) > 25);
+    check('fallback OSRM na barra de estado', osrm.metric.includes('ruas via OSRM') && /OSRM/.test(osrm.source) && osrm.hook === 'osrm' && /OSRM/.test(osrm.banner), JSON.stringify({ metric: osrm.metric, source: osrm.source, banner: osrm.banner }));
+    check('geometria do OSRM não é reta', osrmBent.length > 0, `curvas ${osrmBent.length}`);
+    await page.screenshot({ path: `${shotDir}/desktop_ruas_osrm.png` });
+
+    roadMode = 'down';
+    osrmMode = 'abort';
+    await dropRoadCache(page);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitReady(page);
+    await armCorners(page, corners);
+    await page.locator('#metric-osrm').check();
+    await setSlider(page, 'iterations-slider', 1);
+    await setSlider(page, 'ants-slider', 1);
+    await setSlider(page, 'delay-slider', 20);
+    await page.locator('#full-speed-toggle').check();
+    await page.click('#simulateBtn');
+    await page.waitForFunction(() => !window.__caixeiro.running && document.getElementById('best-distance').textContent !== '—', null, { timeout: 20000 });
+    const straight = await roadStatus(page);
+    const straightEdges = straight.edges.every((geometry) => geometry?.type === 'LineString' && geometry.coordinates.length === 2);
+    check('malha e OSRM indisponíveis caem para haversine', straight.metric.includes('linha reta') && straight.hook === 'haversine' && /linha reta|haversine/i.test(straight.banner) && /linha reta/.test(straight.source), JSON.stringify(straight));
+    check('queda para haversine desenha retas', straightEdges, `arestas ${straight.edges.length}`);
+    check('opção de ruas continua marcada no fallback', straight.radio === 'osrm');
+  } catch (error) {
+    failures.push(`ruas: ${error.stack || error}`);
+    console.error(error);
+    await page.screenshot({ path: `${shotDir}/desktop_ruas_falha.png` }).catch(() => {});
+  }
+
+  const streetProblems = streetLogs.page.filter((line) => !/favicon/i.test(line));
+  check('ruas sem exceção não tratada', streetProblems.length === 0, streetProblems.slice(0, 4).join(' | '));
+  await context.close();
+}
+
+async function armCorners(page, corners) {
+  await page.click('#clear-btn');
+  await page.waitForFunction(() => window.__caixeiro.points.length === 0);
+  for (const corner of corners) {
+    await page.evaluate((point) => window.__caixeiro.place(point.lng, point.lat, point.name), corner);
+  }
+  await page.waitForFunction(() => window.__caixeiro.points.length === 4);
+  await page.evaluate(() => window.__caixeiro.map.jumpTo({ center: [-73.9848, 40.7581], zoom: 15.1 }));
+  await page.waitForTimeout(300);
+}
+
+async function dropRoadCache(page) {
+  await page.evaluate(() => {
+    localStorage.removeItem('caixeiro-irl-roads-v1');
+    sessionStorage.clear();
+  });
+}
+
+async function roadStatus(page) {
+  return page.evaluate(async () => {
+    const edges = window.__caixeiro.edgeIds().map((id) => window.__caixeiro.edgeGeometry(id));
+    return {
+      metric: document.getElementById('metric-label').textContent,
+      source: document.getElementById('road-source').textContent,
+      hook: window.__caixeiro.metric,
+      banner: document.querySelector('.banner[data-kind="route"]')?.textContent || '',
+      radio: document.querySelector('input[name="metric"]:checked')?.value,
+      edges,
+    };
+  });
+}
+
+async function fulfillOsrm(route) {
+  const url = route.request().url();
+  if (url.includes('/table/')) {
+    const coordPart = url.split('/driving/')[1].split('?')[0];
+    const size = coordPart.split(';').length;
+    const distances = Array.from({ length: size }, (_, row) => (
+      Array.from({ length: size }, (_, column) => (row === column ? 0 : 900))
+    ));
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 'Ok', distances }),
+    });
+    return;
+  }
+  const coordPart = url.split('/driving/')[1].split('?')[0];
+  const [first, second] = coordPart.split(';').map((item) => item.split(',').map(Number));
+  const mid = [(first[0] + second[0]) / 2 + 0.0014, (first[1] + second[1]) / 2 + 0.0004];
+  await route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      code: 'Ok',
+      routes: [{
+        distance: 900,
+        geometry: { type: 'LineString', coordinates: [first, mid, second] },
+      }],
+    }),
+  });
+}
+
+async function probeOverpass() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch('https://lz4.overpass-api.de/api/interpreter', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: `data=${encodeURIComponent('[out:json][timeout:5];way["highway"="residential"](40.757,-73.986,40.759,-73.984);out tags 1;')}`,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    return `HTTP ${response.status} ${text.replace(/\s+/g, ' ').trim().slice(0, 160)}`;
+  } catch (error) {
+    return `${error?.name || 'erro'}: ${error?.message || error}`;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 
 const subContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'pt-BR' });
 const sub = await subContext.newPage();
