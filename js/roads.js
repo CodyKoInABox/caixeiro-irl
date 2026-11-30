@@ -3,7 +3,7 @@
  * Nós são interseções (e vértices de forma, até a contração).
  * Arestas guardam o comprimento em metros e a polilinha lng/lat.
  */
-import { shortestPath } from './astar.js';
+import { forgetCompiledGraph, shortestPath } from './astar.js';
 import { edgeKey, haversineKm } from './geo.js';
 
 export const HIGHWAY_ALT = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
@@ -154,6 +154,7 @@ export function graphLines(graph) {
  * varria o mapa inteiro.
  */
 export function contractGraph(graph) {
+  forgetCompiledGraph(graph);
   const incoming = new Map();
   for (const [from, list] of graph.adj) {
     for (let index = 0; index < list.length; index += 1) {
@@ -239,6 +240,7 @@ export function contractGraph(graph) {
   }
 
   flattenRopes(graph);
+  forgetCompiledGraph(graph);
   return graph;
 }
 
@@ -316,13 +318,18 @@ export async function buildRoadMatrix(points, graph, options = {}) {
     }
   }
   const yieldEvery = options.yieldEvery ?? 3;
+  // Cede o fio para o mapa pintar, mas no máximo umas 60 vezes por segundo.
+  // Ceder a cada par, com o temporizador do navegador, custava mais que o A*.
+  const yieldSliceMs = options.yieldSliceMs ?? 16;
+  let yieldedAt = performance.now();
+  const pathCache = sharedSnap(snaps) ? new Map() : null;
   for (let index = 0; index < pairs.length; index += 1) {
     if (options.shouldAbort?.()) return { aborted: true };
     const [left, right] = pairs[index];
     const from = left.id < right.id ? left : right;
     const to = left.id < right.id ? right : left;
     const key = edgeKey(from.id, to.id);
-    const linked = linkPair(graph, from, to, snapById, pointById);
+    const linked = linkPair(graph, from, to, snapById, pointById, pathCache);
     if (linked.street) {
       distances[key] = linked.km;
       geometries[key] = linked.geometry;
@@ -338,7 +345,11 @@ export async function buildRoadMatrix(points, graph, options = {}) {
     const done = index + 1;
     if (done === pairs.length || done % 5 === 0) options.onProgress?.(done, pairs.length);
     if (yieldEvery > 0 && done % yieldEvery === 0) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      const now = performance.now();
+      if (now - yieldedAt >= yieldSliceMs) {
+        yieldedAt = now;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
     }
   }
   for (const snap of snaps) {
@@ -359,15 +370,15 @@ export async function buildRoadMatrix(points, graph, options = {}) {
  * Caminho pela malha entre dois pontos. Sem caminho nos dois sentidos,
  * o par fica de fora: não há distância de rua e nada é desenhado.
  */
-function linkPair(graph, from, to, snapById, pointById) {
+function linkPair(graph, from, to, snapById, pointById, pathCache) {
   const snapFrom = snapById.get(from.id);
   const snapTo = snapById.get(to.id);
   if (!snapFrom?.nodeId || !snapTo?.nodeId) {
     return { street: false, far: true };
   }
   const far = !!(snapFrom.far || snapTo.far);
-  const forward = directedPath(graph, snapFrom, snapTo, pointById.get(from.id), pointById.get(to.id));
-  const backward = directedPath(graph, snapTo, snapFrom, pointById.get(to.id), pointById.get(from.id));
+  const forward = directedPath(graph, snapFrom, snapTo, pointById.get(from.id), pointById.get(to.id), pathCache);
+  const backward = directedPath(graph, snapTo, snapFrom, pointById.get(to.id), pointById.get(from.id), pathCache);
   const lengths = [];
   if (forward) lengths.push(forward.meters);
   if (backward) lengths.push(backward.meters);
@@ -399,8 +410,32 @@ function linkPair(graph, from, to, snapById, pointById) {
   };
 }
 
-function directedPath(graph, fromSnap, toSnap, fromPoint, toPoint) {
-  const path = shortestPath(graph, fromSnap.nodeId, toSnap.nodeId);
+function sharedSnap(snaps) {
+  const seen = new Set();
+  for (let index = 0; index < snaps.length; index += 1) {
+    const nodeId = snaps[index].nodeId;
+    if (!nodeId) continue;
+    if (seen.has(nodeId)) return true;
+    seen.add(nodeId);
+  }
+  return false;
+}
+
+function cachedPath(cache, graph, fromId, toId) {
+  if (!cache) return shortestPath(graph, fromId, toId);
+  let row = cache.get(fromId);
+  if (!row) {
+    row = new Map();
+    cache.set(fromId, row);
+  }
+  if (row.has(toId)) return row.get(toId);
+  const path = shortestPath(graph, fromId, toId);
+  row.set(toId, path);
+  return path;
+}
+
+function directedPath(graph, fromSnap, toSnap, fromPoint, toPoint, pathCache) {
+  const path = cachedPath(pathCache, graph, fromSnap.nodeId, toSnap.nodeId);
   if (!path) return null;
   const coordinates = stitch(fromPoint, path.coordinates, toPoint);
   return {
