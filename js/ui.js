@@ -268,6 +268,32 @@ export function createUI() {
       source.hidden = false;
       source.textContent = text;
     },
+    setProgress(fraction, label) {
+      if (fraction !== null) {
+        const percent = Math.round(Math.min(Math.max(fraction, 0), 1) * 100);
+        $('progress-bar').style.width = `${percent}%`;
+        $('progress-track').setAttribute('aria-valuenow', String(percent));
+        $('progress-percent').textContent = `${percent}%`;
+      }
+      if (label) $('progress-stage').textContent = label;
+    },
+    setBusy(busy) {
+      $('progress-spinner').hidden = !busy;
+    },
+    logActivity(message, level = 'info') {
+      const log = $('activity-log');
+      const item = document.createElement('li');
+      const stamp = document.createElement('span');
+      stamp.className = 'log-time';
+      stamp.textContent = new Date().toLocaleTimeString('pt-BR');
+      const text = document.createElement('span');
+      text.textContent = message;
+      if (level !== 'info') text.className = `log-${level}`;
+      item.append(stamp, text);
+      log.appendChild(item);
+      while (log.children.length > MAX_LOG_ENTRIES) log.firstElementChild.remove();
+      scheduleLogScroll(log);
+    },
     setIsolate(on) {
       isolateButton.setAttribute('aria-pressed', on ? 'true' : 'false');
       $('isolate-label').textContent = on ? 'Ver todas' : 'Só a melhor rota';
@@ -373,6 +399,20 @@ export function createUI() {
       }
     },
   };
+}
+
+const MAX_LOG_ENTRIES = 200;
+
+let logScrollPending = false;
+
+// Reading scrollHeight forces a synchronous layout, so the scroll waits for the next frame.
+function scheduleLogScroll(log) {
+  if (logScrollPending) return;
+  logScrollPending = true;
+  requestAnimationFrame(() => {
+    logScrollPending = false;
+    log.scrollTop = log.scrollHeight;
+  });
 }
 
 function pointsSpan(km) {

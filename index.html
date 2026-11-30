@@ -184,6 +184,18 @@
             </label>
           </fieldset>
 
+          <div class="progress-panel">
+            <div class="progress-header">
+              <span id="progress-spinner" class="progress-spinner" hidden></span>
+              <span id="progress-stage" aria-live="polite">Aguardando simulação</span>
+              <span id="progress-percent">0%</span>
+            </div>
+            <div id="progress-track" class="progress-track" role="progressbar" aria-label="Progresso da simulação" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="progress-bar" class="progress-fill"></div>
+            </div>
+            <ol id="activity-log" class="activity-log" aria-label="Registro de atividade"></ol>
+          </div>
+
           <div class="actions">
             <button type="button" id="simulateBtn" class="primary">Simular</button>
             <button type="button" id="resetBtn" class="quiet">Reiniciar</button>

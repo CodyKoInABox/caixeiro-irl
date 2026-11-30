@@ -3,6 +3,7 @@ import {
   DEFAULT_VIEW,
   buildHaversineMatrix,
   edgeKey,
+  formatKm,
   haversineKm,
   maxSpanKm,
 } from './geo.js';
@@ -158,12 +159,25 @@ function stopAndClear(message) {
   aco = null;
   running = false;
   ui.setRunning(false);
+  ui.setBusy(false);
+  ui.setProgress(0, 'Aguardando simulação');
   ui.setIsolate(false);
   mapView.setIsolate(false);
   mapView.clearSimulation();
   ui.resetStats();
   ui.setMetric(ui.metricMode());
-  if (message) ui.setLive(message);
+  if (message) {
+    ui.setLive(message);
+    ui.logActivity(message);
+  }
+}
+
+function handleProgress({ stage, iteration, maxIterations, fraction }) {
+  const overall = ((iteration - 1) + fraction) / maxIterations;
+  const stageText = stage === 'pheromones'
+    ? 'atualizando feromônios'
+    : 'formigas percorrendo as cidades';
+  ui.setProgress(overall, `Iteração ${iteration}/${maxIterations}: ${stageText}`);
 }
 
 function refreshPoints() {
@@ -303,6 +317,13 @@ async function simulate() {
   mapView.setIsolate(false);
   ui.resetStats();
   ui.setLive('Simulando…');
+  ui.setBusy(true);
+  ui.setProgress(0, 'Preparando simulação…');
+  const settings = ui.params();
+  ui.logActivity(
+    `Simulação iniciada: ${all.length} pontos, ${settings.numAnts} formigas, ${settings.maxIterations} iterações${settings.isFullSpeed ? ' (velocidade máxima)' : ''}`,
+  );
+  const names = new Map(all.map((point) => [point.id, point.name]));
   const mode = ui.metricMode();
   let distances = buildHaversineMatrix(all);
   let geometries = null;
@@ -318,6 +339,7 @@ async function simulate() {
           if (my !== token) return;
           ui.setRoadProgress(text);
           ui.setLive(text);
+          ui.setProgress(null, text);
         },
       });
     } catch {
@@ -365,11 +387,16 @@ async function simulate() {
       if (my !== token) return;
       mapView.setPheromone(edgeId, level);
     },
+    onProgress: handleProgress,
     onIterationComplete: (iteration, route, distance) => {
       if (my !== token) return;
       ui.setIteration(iteration);
       if (Number.isFinite(distance)) ui.setBest(distance);
       if (route) mapView.setBestRoute(route);
+      const total = active.maxIterations;
+      ui.setProgress(iteration / total, `Iteração ${iteration}/${total} concluída`);
+      const bestText = Number.isFinite(distance) ? `${formatKm(distance)} km` : '-';
+      ui.logActivity(`Iteração ${iteration}/${total} concluída. Melhor distância: ${bestText}`);
     },
   });
   aco = active;
@@ -379,15 +406,21 @@ async function simulate() {
     if (my !== token || result.cancelled) return;
     ui.setLive('Simulação concluída.');
     if (result.route) mapView.setBestRoute(result.route);
+    const routeText = result.route ? result.route.map((id) => names.get(id) ?? id).join(' → ') : '-';
+    ui.setProgress(1, 'Simulação concluída');
+    ui.logActivity(`Concluída. Melhor rota: ${routeText}`, 'success');
   } catch {
     if (my !== token) return;
     ui.banner('route', 'Erro ao executar a simulação.');
     ui.setLive('A simulação parou por um erro.');
+    ui.setProgress(null, 'Erro na simulação');
+    ui.logActivity('A simulação parou por um erro.', 'error');
   } finally {
     if (my === token) {
       running = false;
       aco = null;
       ui.setRunning(false);
+      ui.setBusy(false);
     }
   }
 }

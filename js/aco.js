@@ -22,6 +22,7 @@ export class ACO {
     this.bestPathReinforcement = options.bestPathReinforcement || false;
     this.isFullSpeed = options.isFullSpeed || false;
     this.random = options.random || Math.random;
+    this.edgeKeyCache = new Map();
 
     this.pheromones = {};
     for (let i = 0; i < this.numCities; i += 1) {
@@ -43,10 +44,30 @@ export class ACO {
     this.onAntMove = options.onAntMove || (() => {});
     this.onPheromoneUpdate = options.onPheromoneUpdate || (() => {});
     this.onIterationComplete = options.onIterationComplete || (() => {});
+    this.onProgress = options.onProgress || (() => {});
+  }
+
+  reportProgress(stage, fraction) {
+    this.onProgress({
+      stage,
+      iteration: this.currentIteration + 1,
+      maxIterations: this.maxIterations,
+      fraction,
+    });
   }
 
   getEdgeKey(cityA, cityB) {
-    return edgeKey(cityA, cityB);
+    let row = this.edgeKeyCache.get(cityA);
+    if (!row) {
+      row = new Map();
+      this.edgeKeyCache.set(cityA, row);
+    }
+    let key = row.get(cityB);
+    if (key === undefined) {
+      key = edgeKey(cityA, cityB);
+      row.set(cityB, key);
+    }
+    return key;
   }
 
   cancel() {
@@ -103,10 +124,12 @@ export class ACO {
         id: i,
         currentCity: startCity,
         visitedCities: [startCity],
+        visited: new Set([startCity]),
         totalDistance: 0,
       });
     }
 
+    this.reportProgress('ants', 0);
     for (let stepCount = 1; stepCount < this.numCities; stepCount += 1) {
       if (this.cancelled) return;
       for (const ant of this.ants) {
@@ -122,8 +145,10 @@ export class ACO {
 
           ant.currentCity = nextCity;
           ant.visitedCities.push(nextCity);
+          ant.visited.add(nextCity);
         }
       }
+      this.reportProgress('ants', stepCount / this.numCities);
     }
 
     if (this.cancelled) return;
@@ -142,6 +167,7 @@ export class ACO {
     }
 
     if (this.cancelled) return;
+    this.reportProgress('pheromones', 0);
     await this.updatePheromones();
     if (this.cancelled) return;
 
@@ -154,7 +180,7 @@ export class ACO {
   }
 
   async chooseNextCity(ant) {
-    const unvisitedCities = this.cities.filter((city) => !ant.visitedCities.includes(city));
+    const unvisitedCities = this.cities.filter((city) => !ant.visited.has(city));
     if (unvisitedCities.length === 0) return null;
 
     const probabilities = [];

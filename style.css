@@ -528,3 +528,92 @@ button:disabled {
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
+
+.progress-panel {
+  display: grid;
+  gap: 0.4rem;
+  margin-block-end: 0.5rem;
+}
+
+.progress-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+}
+
+#progress-stage {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+#progress-percent {
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-track {
+  block-size: 0.5rem;
+  background: var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  block-size: 100%;
+  inline-size: 0;
+  background: linear-gradient(90deg, var(--accent), #07ef73);
+  transition: inline-size 0.2s ease;
+}
+
+.progress-spinner {
+  flex: none;
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
+  border: 2px solid var(--line);
+  border-block-start-color: var(--accent);
+  border-radius: 50%;
+  animation: progress-spin 0.8s linear infinite;
+}
+
+@keyframes progress-spin {
+  to { transform: rotate(360deg); }
+}
+
+.activity-log {
+  list-style: none;
+  margin: 0;
+  padding: 0.4rem 0.5rem;
+  block-size: 6rem;
+  overflow-y: auto;
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 0.8rem;
+}
+
+.activity-log li {
+  display: flex;
+  gap: 0.5rem;
+  padding-block: 1px;
+}
+
+.activity-log .log-time {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-log .log-success {
+  color: var(--accent);
+}
+
+.activity-log .log-error {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-spinner { animation: none; }
+  .progress-fill { transition: none; }
+}
