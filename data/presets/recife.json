@@ -1,0 +1,16 @@
+{
+  "id": "recife",
+  "name": "Recife",
+  "center": { "lng": -34.92, "lat": -8.09 },
+  "zoom": 12,
+  "places": [
+    { "name": "Marco Zero", "lng": -34.87116, "lat": -8.06317 },
+    { "name": "Rua do Bom Jesus", "lng": -34.87104, "lat": -8.06123 },
+    { "name": "Casa da Cultura", "lng": -34.88367, "lat": -8.0662 },
+    { "name": "Mercado de São José", "lng": -34.87768, "lat": -8.06846 },
+    { "name": "Praia de Boa Viagem", "lng": -34.89766, "lat": -8.12757 },
+    { "name": "Instituto Ricardo Brennand", "lng": -34.96414, "lat": -8.06575 },
+    { "name": "Parque da Jaqueira", "lng": -34.90477, "lat": -8.03692 },
+    { "name": "Oficina Brennand", "lng": -34.9742, "lat": -8.05246 }
+  ]
+}

@@ -1,615 +1,498 @@
-document.addEventListener('DOMContentLoaded', function() {
-    // Default parameters
-    let alpha = 1;
-    let beta = 2;
-    let delayMs = 300; // Default animation delay
-    let maxIterations = 10; // Default iterations
-    let numAnts = 2; // Will be updated based on city count
-    let evaporationRate = 0.5; // Default evaporation rate
-    let pheromoneConstant = 100; // Default pheromone deposit factor
-    let bestPathReinforcement = false; // Default best path reinforcement
-    let isFullSpeed = false; // Full speed mode flag
-    let isRunning = false;
-    let simulation = null;
-    let currentBestRoute = null;
-  
-    // References to UI elements
-    const simulateBtn = document.getElementById('simulateBtn');
-    const statusElement = document.getElementById('status');
-    const iterationElement = document.getElementById('iteration');
-    const bestDistanceElement = document.getElementById('best-distance');
-    const alphaSlider = document.getElementById('alpha-slider');
-    const betaSlider = document.getElementById('beta-slider');
-    const delaySlider = document.getElementById('delay-slider');
-    const iterationsSlider = document.getElementById('iterations-slider');
-    const antsSlider = document.getElementById('ants-slider');
-    const evaporationSlider = document.getElementById('evaporation-slider');
-    const pheromoneSlider = document.getElementById('pheromone-slider');
-    const bestPathToggle = document.getElementById('best-path-toggle');
-    const fullSpeedToggle = document.getElementById('full-speed-toggle');
-    const alphaValue = document.getElementById('alpha-value');
-    const betaValue = document.getElementById('beta-value');
-    const delayValue = document.getElementById('delay-value');
-    const iterationsValue = document.getElementById('iterations-value');
-    const antsValue = document.getElementById('ants-value');
-    const evaporationValue = document.getElementById('evaporation-value');
-    const pheromoneValue = document.getElementById('pheromone-value');
-    const resetBtn = document.getElementById('resetBtn');
-    const statusContainer = document.getElementById('status-container');
-    
-    // City generator UI elements
-    const cityCountInput = document.getElementById('city-count');
-    const generateMapBtn = document.getElementById('generate-map-btn');
-    const genWarningElement = document.getElementById('gen-warning');
-    const progressSpinner = document.getElementById('progress-spinner');
-    const progressStage = document.getElementById('progress-stage');
-    const progressPercent = document.getElementById('progress-percent');
-    const progressTrack = document.getElementById('progress-track');
-    const progressBar = document.getElementById('progress-bar');
-    const activityLog = document.getElementById('activity-log');
-    
-    // Initialize city generator
-    const cityGenerator = new CityGenerator();
-    
-    // Current map data
-    let currentMap = cityGenerator.getDefaultMap();
-    let cityIds = currentMap.ids;
-    let distances = currentMap.distances;
-    
-    // Set initial ants count based on number of cities
-    numAnts = Math.floor(cityIds.length / 2);
-    if (antsSlider) {
-      antsSlider.value = numAnts;
-      antsValue.textContent = numAnts;
-    }
-    
-    // Initialize other sliders with default values
-    if (iterationsSlider) {
-      iterationsSlider.value = maxIterations;
-      iterationsValue.textContent = maxIterations;
-    }
-    
-    if (evaporationSlider) {
-      evaporationSlider.value = evaporationRate;
-      evaporationValue.textContent = evaporationRate;
-    }
-    
-    if (pheromoneSlider) {
-      pheromoneSlider.value = pheromoneConstant;
-      pheromoneValue.textContent = pheromoneConstant;
-    }
-    
-    if (bestPathToggle) {
-      bestPathToggle.checked = bestPathReinforcement;
-    }
-    
-    // Update slider value displays
-    function updateSliderValues() {
-      alphaValue.textContent = alphaSlider.value;
-      alpha = parseFloat(alphaSlider.value);
-      
-      betaValue.textContent = betaSlider.value;
-      beta = parseFloat(betaSlider.value);
-      
-      delayValue.textContent = `${delaySlider.value}ms`;
-      delayMs = parseInt(delaySlider.value, 10);
-      
-      iterationsValue.textContent = iterationsSlider.value;
-      maxIterations = parseInt(iterationsSlider.value, 10);
-      
-      antsValue.textContent = antsSlider.value;
-      numAnts = parseInt(antsSlider.value, 10);
-      
-      evaporationValue.textContent = evaporationSlider.value;
-      evaporationRate = parseFloat(evaporationSlider.value);
-      
-      pheromoneValue.textContent = pheromoneSlider.value;
-      pheromoneConstant = parseInt(pheromoneSlider.value, 10);
-      
-      bestPathReinforcement = bestPathToggle.checked;
-    }
-  
-    // Handle ant movement - animation
-    async function handleAntMove(antId, fromCity, toCity, distance) {
-      // Create ant if it doesn't exist
-      let antElement = document.getElementById(`ant-${antId}`);
-      if (!antElement) {
-        antElement = UI.createAnt(antId);
-      }
-      
-      // Get positions and move
-      const startPos = UI.getCityPosition(fromCity);
-      const endPos = UI.getCityPosition(toCity);
-      
-      // Make ant visible if it's newly created
-      antElement.setAttribute('cx', startPos.x);
-      antElement.setAttribute('cy', startPos.y);
-      
-      // Animate movement with current delay setting
-      await UI.moveAnt(antElement, startPos, endPos, delayMs);
-      
-      // Highlight the path temporarily
-      const edge = UI.findEdgeElement(fromCity, toCity);
-      if (edge) {
-        const roadElement = edge.querySelector('.road');
-        roadElement.classList.add('ant-traveled');
-        setTimeout(() => {
-          roadElement.classList.remove('ant-traveled');
-        }, delayMs / 3);
-      }
-    }
-  
-    // Handle pheromone update - visualization
-    async function handlePheromoneUpdate(edgeKey, level) {
-      const [cityA, cityB] = edgeKey.split('-');
-      const edge = UI.findEdgeElement(cityA, cityB);
-      
-      if (edge) {
-        UI.updateEdgeStyle(edge, level);
-      }
-      
-      // Small delay to visualize updates
-      await new Promise(resolve => setTimeout(resolve, Math.min(10, delayMs / 30)));
-    }
-  
-    // Update the display of the best route found so far
-    function updateBestPathDisplay(bestRoute) {
-      // First, remove previous best path highlighting
-      if (currentBestRoute) {
-        for (let i = 0; i < currentBestRoute.length - 1; i++) {
-          const cityA = currentBestRoute[i];
-          const cityB = currentBestRoute[i + 1];
-          const edge = UI.findEdgeElement(cityA, cityB);
-          
-          if (edge) {
-            const roadElement = edge.querySelector('.road');
-            roadElement.classList.remove('best-path');
-          }
-        }
-      }
-      
-      // Set and highlight the new best path
-      currentBestRoute = bestRoute;
-      
-      if (currentBestRoute) {
-        // Store references to all best path edges for highlighting
-        window.bestPathEdges = [];
-        
-        for (let i = 0; i < currentBestRoute.length - 1; i++) {
-          const cityA = currentBestRoute[i];
-          const cityB = currentBestRoute[i + 1];
-          const edge = UI.findEdgeElement(cityA, cityB);
-          
-          if (edge) {
-            const roadElement = edge.querySelector('.road');
-            roadElement.classList.add('best-path');
-            window.bestPathEdges.push(roadElement);
-          }
-        }
-      }
-    }
-  
-    // Best path highlight effect
-    function setupBestPathHighlight() {
-      if (statusContainer) {
-        statusContainer.addEventListener('mouseenter', function() {
-          // Remove any existing hover effects first
-          document.querySelectorAll('.road').forEach(path => {
-            path.classList.remove('road-hovered', 'road-dimmed');
-          });
-          
-          // Check if we have the best path edges stored
-          if (window.bestPathEdges && window.bestPathEdges.length > 0) {
-            const bestPathSet = new Set(window.bestPathEdges);
-            bestPathSet.forEach(path => {
-              path.classList.add('highlight-best-path');
-            });
-            
-            // Dim other paths
-            document.querySelectorAll('.road').forEach(path => {
-              if (!bestPathSet.has(path)) {
-                path.classList.add('dim-other-paths');
-              }
-            });
-          } else {
-            // Fallback to the old method if for some reason we don't have stored edges
-            document.querySelectorAll('.road.best-path').forEach(path => {
-              path.classList.add('highlight-best-path');
-            });
-            
-            document.querySelectorAll('.road:not(.best-path)').forEach(path => {
-              path.classList.add('dim-other-paths');
-            });
-          }
-        });
-        
-        statusContainer.addEventListener('mouseleave', function() {
-          // Remove highlighting from all roads
-          document.querySelectorAll('.road').forEach(path => {
-            path.classList.remove('highlight-best-path');
-            path.classList.remove('dim-other-paths');
-          });
-        });
-      }
-    }
+import { ACO } from './aco.js';
+import {
+  DEFAULT_VIEW,
+  buildHaversineMatrix,
+  edgeKey,
+  formatKm,
+  haversineKm,
+  maxSpanKm,
+} from './geo.js';
+import { createMap } from './mapView.js';
+import { createOverpass } from './overpass.js';
+import {
+  MAX_POINTS,
+  createPlaceSearch,
+  createPoints,
+  loadPresetCatalog,
+  randomCoordinates,
+} from './places.js';
+import { createRouter } from './routing.js';
+import { createUI } from './ui.js';
 
-    // Set up the highlight effect
-    setupBestPathHighlight();
-  
-    // Progress panel helpers
-    const MAX_LOG_ENTRIES = 200;
+const ui = createUI();
+const points = createPoints();
+const overpass = createOverpass();
+const router = createRouter();
 
-    function setProgress(fraction, label) {
-      if (fraction !== null) {
-        const percent = Math.round(Math.min(Math.max(fraction, 0), 1) * 100);
-        progressBar.style.width = `${percent}%`;
-        progressTrack.setAttribute('aria-valuenow', String(percent));
-        progressPercent.textContent = `${percent}%`;
-      }
-      if (label) {
-        progressStage.textContent = label;
-      }
-    }
+function renderedTheme() {
+  const content = document.querySelector('meta[name="color-scheme"]')?.content;
+  if (content === 'dark' || content === 'light') return content;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
 
-    function setBusy(busy) {
-      progressSpinner.hidden = !busy;
-    }
-
-    function logActivity(message, level = 'info') {
-      const item = document.createElement('li');
-      const stamp = document.createElement('span');
-      stamp.className = 'log-time';
-      stamp.textContent = new Date().toLocaleTimeString('pt-BR');
-      const text = document.createElement('span');
-      text.textContent = message;
-      if (level !== 'info') {
-        text.className = `log-${level}`;
-      }
-      item.append(stamp, text);
-      activityLog.appendChild(item);
-      while (activityLog.children.length > MAX_LOG_ENTRIES) {
-        activityLog.firstElementChild.remove();
-      }
-      scheduleLogScroll();
-    }
-
-    // Reading scrollHeight forces a synchronous layout, so the scroll is deferred to the next frame
-    let logScrollPending = false;
-    function scheduleLogScroll() {
-      if (logScrollPending) return;
-      logScrollPending = true;
-      requestAnimationFrame(() => {
-        logScrollPending = false;
-        activityLog.scrollTop = activityLog.scrollHeight;
-      });
-    }
-
-    // Lets the browser paint a pending progress state before synchronous work blocks the page
-    function nextPaint() {
-      return new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
-    }
-
-    function handleProgress({ stage, iteration, maxIterations: total, fraction }) {
-      const overall = ((iteration - 1) + fraction) / total;
-      const stageText = stage === 'pheromones'
-        ? 'atualizando feromônios'
-        : 'formigas percorrendo as cidades';
-      setProgress(overall, `Iteração ${iteration}/${total}: ${stageText}`);
-    }
-
-    // Handle iteration complete
-    function handleIterationComplete(iteration, bestRoute, bestDistance) {
-      if (iterationElement) {
-        iterationElement.textContent = iteration;
-      }
-      
-      if (bestDistanceElement && bestDistance !== Infinity) {
-        bestDistanceElement.textContent = bestDistance.toFixed(2);
-      }
-
-      setProgress(iteration / maxIterations, `Iteração ${iteration}/${maxIterations} concluída`);
-      const bestText = bestDistance === Infinity ? '-' : bestDistance.toFixed(2);
-      logActivity(`Iteração ${iteration}/${maxIterations} concluída. Melhor distância: ${bestText}`);
-      
-      // Show best route so far
-      if (bestRoute) {
-        console.log('Melhor rota:', bestRoute.join(' → '));
-        if (statusElement) {
-          statusElement.textContent = `Melhor rota: ${bestRoute.join(' → ')}`;
-        }
-        
-        // Update best path visual
-        updateBestPathDisplay(bestRoute);
-      }
-    }
-  
-    // Run simulation
-    async function runSimulation() {
-      if (isRunning) return;
-      
-      isRunning = true;
-      simulateBtn.disabled = true;
-      generateMapBtn.disabled = true;
-      simulateBtn.textContent = 'Executando...';
-      setBusy(true);
-      setProgress(0, 'Preparando simulação...');
-      logActivity(`Simulação iniciada: ${cityIds.length} cidades, ${numAnts} formigas, ${maxIterations} iterações${isFullSpeed ? ' (velocidade máxima)' : ''}`);
-      
-      if (statusElement) {
-        statusElement.textContent = isFullSpeed ? 
-          'Simulando em velocidade máxima... (aguarde alguns instantes)' : 
-          'Iniciando simulação...';
-      }
-      
-      // Force UI update before proceeding, especially important for full speed mode
-      await new Promise(resolve => setTimeout(resolve, 10));
-      
-      // Reset UI
-      UI.resetEdges();
-      currentBestRoute = null;
-      
-      // Remove any existing ants
-      for (let i = 0; i < numAnts; i++) {
-        UI.removeAnt(i);
-      }
-      
-      // Create ACO instance
-      simulation = new ACO(cityIds, distances, {
-        alpha,
-        beta,
-        rho: evaporationRate,
-        Q: pheromoneConstant,
-        numAnts: numAnts,
-        maxIterations: maxIterations,
-        bestPathReinforcement: bestPathReinforcement,
-        isFullSpeed: isFullSpeed,
-        onAntMove: handleAntMove,
-        onPheromoneUpdate: handlePheromoneUpdate,
-        onIterationComplete: handleIterationComplete,
-        onProgress: handleProgress,
-        iterationDelay: delayMs * 1.5 // Use a slightly longer delay between iterations
-      });
-      
-      try {
-        // Run the algorithm
-        const result = await simulation.start();
-        const routeText = result.route ? result.route.join(' → ') : '-';
-        
-        // Show final result
-        if (statusElement) {
-          statusElement.textContent = `Simulação concluída! Melhor rota: ${routeText}`;
-        }
-        setProgress(1, 'Simulação concluída');
-        logActivity(`Concluída. Melhor rota: ${routeText}`, 'success');
-        
-        // Final best path is already highlighted by the handleIterationComplete
-      } catch (error) {
-        console.error('Erro na simulação:', error);
-        if (statusElement) {
-          statusElement.textContent = 'Erro ao executar a simulação';
-        }
-        setProgress(null, 'Erro na simulação');
-        logActivity(`Erro: ${error.message}`, 'error');
-      } finally {
-        isRunning = false;
-        simulateBtn.disabled = false;
-        generateMapBtn.disabled = false;
-        simulateBtn.textContent = 'Simular';
-        setBusy(false);
-      }
-    }
-  
-    // Reset the visualization
-    function resetVisualization() {
-      UI.resetEdges();
-      document.querySelectorAll('.road').forEach(road => {
-        road.classList.remove('best-path', 'ant-traveled', 'road-hovered', 'road-dimmed');
-      });
-      
-      for (let i = 0; i < numAnts; i++) {
-        UI.removeAnt(i);
-      }
-      
-      currentBestRoute = null;
-      
-      if (statusElement) {
-        statusElement.textContent = 'Simulação reiniciada. Pronto para simular.';
-      }
-      
-      if (iterationElement) {
-        iterationElement.textContent = '0';
-      }
-      
-      if (bestDistanceElement) {
-        bestDistanceElement.textContent = '-';
-      }
-
-      setProgress(0, 'Aguardando simulação');
-    }
-    
-    // Generate a new random map
-    async function generateNewMap() {
-      const cityCount = parseInt(cityCountInput.value);
-      
-      if (cityCount < 4 || cityCount > 100) {
-        genWarningElement.textContent = 'O número de cidades deve estar entre 4 e 100!';
-        return;
-      }
-      
-      genWarningElement.textContent = '';
-      generateMapBtn.disabled = true;
-      simulateBtn.disabled = true;
-      setBusy(true);
-      setProgress(0, `Gerando mapa com ${cityCount} cidades...`);
-      await nextPaint();
-
-      try {
-        const startedAt = performance.now();
-        
-        // Reset any simulation
-        resetVisualization();
-        
-        // Generate new map
-        currentMap = cityGenerator.generateMap(cityCount);
-        cityIds = currentMap.ids;
-        distances = currentMap.distances;
-        
-        // Update the map visualization
-        cityGenerator.replaceMap(currentMap);
-        
-        // Update ant count based on new city count
-        numAnts = Math.floor(cityIds.length / 2);
-        if (antsSlider) {
-          antsSlider.value = numAnts;
-          antsValue.textContent = numAnts;
-        }
-        
-        const elapsed = performance.now() - startedAt;
-        setProgress(1, 'Mapa pronto');
-        if (statusElement) {
-          statusElement.textContent = `Mapa gerado com ${cityCount} cidades. Pronto para simular.`;
-        }
-        logActivity(`Mapa gerado com ${cityCount} cidades em ${elapsed.toFixed(0)} ms`);
-      } finally {
-        setBusy(false);
-        generateMapBtn.disabled = false;
-        simulateBtn.disabled = isRunning;
-      }
-    }
-  
-    // Event listeners
-    if (alphaSlider) {
-      alphaSlider.addEventListener('input', function() {
-        updateSliderValues();
-        if (simulation) {
-          simulation.setAlpha(alpha);
-        }
-      });
-    }
-    
-    if (betaSlider) {
-      betaSlider.addEventListener('input', function() {
-        updateSliderValues();
-        if (simulation) {
-          simulation.setBeta(beta);
-        }
-      });
-    }
-    
-    if (delaySlider) {
-      delaySlider.addEventListener('input', function() {
-        updateSliderValues();
-        if (simulation) {
-          simulation.setIterationDelay(delayMs);
-        }
-      });
-    }
-    
-    if (iterationsSlider) {
-      iterationsSlider.addEventListener('input', function() {
-        updateSliderValues();
-        if (simulation) {
-          simulation.setMaxIterations(maxIterations);
-        }
-      });
-    }
-    
-    if (antsSlider) {
-      antsSlider.addEventListener('input', function() {
-        updateSliderValues();
-        if (simulation) {
-          simulation.setNumAnts(numAnts);
-        }
-      });
-    }
-    
-    if (evaporationSlider) {
-      evaporationSlider.addEventListener('input', function() {
-        updateSliderValues();
-        if (simulation) {
-          simulation.setEvaporationRate(evaporationRate);
-        }
-      });
-    }
-    
-    if (pheromoneSlider) {
-      pheromoneSlider.addEventListener('input', function() {
-        updateSliderValues();
-        if (simulation) {
-          simulation.setPheromoneConstant(pheromoneConstant);
-        }
-      });
-    }
-    
-    if (bestPathToggle) {
-      bestPathToggle.addEventListener('change', function() {
-        updateSliderValues();
-        if (simulation) {
-          simulation.setBestPathReinforcement(bestPathReinforcement);
-        }
-      });
-    }
-    
-    if (fullSpeedToggle) {
-      fullSpeedToggle.addEventListener('change', function() {
-        isFullSpeed = fullSpeedToggle.checked;
-        if (simulation) {
-          simulation.setFullSpeed(isFullSpeed);
-        }
-      });
-    }
-    
-    // Set up buttons
-    if (simulateBtn) {
-      simulateBtn.addEventListener('click', runSimulation);
-    }
-    
-    if (resetBtn) {
-      resetBtn.addEventListener('click', () => {
-        resetVisualization();
-        logActivity('Visualização reiniciada');
-      });
-    }
-    
-    if (generateMapBtn) {
-      generateMapBtn.addEventListener('click', generateNewMap);
-    }
-    
-    // City count input validation
-    if (cityCountInput) {
-      cityCountInput.addEventListener('input', function() {
-        const cityCount = parseInt(this.value);
-        
-        if (cityCount > 20) {
-          genWarningElement.textContent = 'Aviso: Muitas cidades podem prejudicar o desempenho e a visualização!';
-        } else {
-          genWarningElement.textContent = '';
-        }
-      });
-    }
-    
-    // Initial setup
-    updateSliderValues();
-
-    // Theme toggle functionality
-    const themeToggle = document.getElementById('theme-toggle');
-    const htmlElement = document.documentElement;
-
-    // Check for saved theme preference, otherwise use system preference
-    const savedTheme = localStorage.getItem('theme');
-    if (savedTheme) {
-      htmlElement.setAttribute('data-theme', savedTheme);
-    } else {
-      const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      htmlElement.setAttribute('data-theme', systemPrefersDark ? 'dark' : 'light');
-    }
-
-    // Toggle theme
-    themeToggle.addEventListener('click', () => {
-      const currentTheme = htmlElement.getAttribute('data-theme');
-      const newTheme = currentTheme === 'light' ? 'dark' : 'light';
-      
-      htmlElement.setAttribute('data-theme', newTheme);
-      localStorage.setItem('theme', newTheme);
-    });
+const mapView = createMap(document.getElementById('map'), {
+  theme: renderedTheme(),
+  center: [DEFAULT_VIEW.lng, DEFAULT_VIEW.lat],
+  zoom: DEFAULT_VIEW.zoom,
 });
+
+let token = 0;
+let running = false;
+let aco = null;
+let effectiveMetric = 'haversine';
+let sampleSeq = 0;
+let markSeq = 0;
+let poiBusy = false;
+let catalog = null;
+let presetToken = 0;
+let dragCleared = false;
+
+const search = createPlaceSearch({
+  onResults(items, query) {
+    ui.showSearchResults(items, query);
+  },
+  onError() {
+    ui.banner('search', 'A busca de lugares falhou. O mapa continua disponível.');
+  },
+});
+
+mapView.onMapClick = (lng, lat) => {
+  markSeq += 1;
+  const added = points.add({
+    name: `Marcação ${markSeq}`,
+    lng,
+    lat,
+    source: 'click',
+  });
+  if (!added.ok) {
+    ui.banner('points', 'O limite é 100 pontos.');
+    return;
+  }
+  stopAndClear(hadWork() ? 'Pontos alterados. Simulação zerada.' : null);
+  refreshPoints();
+};
+
+mapView.onDragStart = () => {
+  dragCleared = false;
+};
+
+mapView.onDrag = (id, lng, lat) => {
+  if (!dragCleared) {
+    dragCleared = true;
+    const had = hadWork();
+    stopAndClear(had ? 'Distâncias atualizadas. Simulação zerada.' : null);
+  }
+  points.move(id, lng, lat);
+  mapView.setPoints(points.all());
+  ui.setSpan(maxSpanKm(points.all()));
+};
+
+mapView.onDragEnd = () => {
+  if (dragCleared) refreshPoints();
+};
+
+mapView.onMapError = () => {
+  ui.banner('tiles', 'Não foi possível carregar parte do mapa. A simulação no navegador continua.');
+};
+
+ui.on('simulate', () => { simulate(); });
+ui.on('reset', () => {
+  stopAndClear('Simulação reiniciada. Pronta para simular.');
+});
+ui.on('clear', () => {
+  points.clear();
+  stopAndClear('Pontos removidos. Simulação zerada.');
+  refreshPoints();
+});
+ui.on('sample', () => sampleVisible());
+ui.on('poi', () => loadPois());
+ui.on('preset', (id) => applyPreset(id, { initial: false }));
+ui.on('remove', (id) => {
+  points.remove(id);
+  stopAndClear(hadWork() ? 'Pontos alterados. Simulação zerada.' : null);
+  refreshPoints();
+});
+ui.on('search', (text, immediate) => {
+  if (immediate) {
+    const started = search.submit(text);
+    if (!started) ui.banner('search', 'Digite pelo menos 3 caracteres.');
+    return;
+  }
+  search.query(text);
+});
+ui.on('search-pick', (place) => {
+  mapView.flyTo(place.lng, place.lat);
+  ui.showSearchResults([], '');
+  const input = document.getElementById('place-search');
+  input.value = place.label;
+});
+ui.on('theme', (mode) => mapView.setTheme(mode));
+ui.on('metric', () => {
+  if (running) return;
+  ui.setMetric(ui.metricMode());
+});
+ui.on('isolate', () => {
+  const next = !ui.isIsolate();
+  ui.setIsolate(next);
+  mapView.setIsolate(next);
+});
+ui.on('param', (key, value) => {
+  if (!aco) return;
+  if (key === 'alpha') aco.setAlpha(value);
+  if (key === 'beta') aco.setBeta(value);
+  if (key === 'delay') aco.setIterationDelay(value * 1.5);
+  if (key === 'iterations') aco.setMaxIterations(value);
+  if (key === 'ants') aco.setNumAnts(value);
+  if (key === 'evaporation') aco.setEvaporationRate(value);
+  if (key === 'pheromone') aco.setPheromoneConstant(value);
+  if (key === 'reinforcement') aco.setBestPathReinforcement(value);
+  if (key === 'fullSpeed') aco.setFullSpeed(value);
+});
+
+function hadWork() {
+  return running || ui.hasResult() || mapView.hasEdges();
+}
+
+function stopAndClear(message) {
+  token += 1;
+  aco?.cancel();
+  aco = null;
+  running = false;
+  ui.setRunning(false);
+  ui.setBusy(false);
+  ui.setProgress(0, 'Aguardando simulação');
+  ui.setIsolate(false);
+  mapView.setIsolate(false);
+  mapView.clearSimulation();
+  ui.resetStats();
+  ui.setMetric(ui.metricMode());
+  if (message) {
+    ui.setLive(message);
+    ui.logActivity(message);
+  }
+}
+
+function handleProgress({ stage, iteration, maxIterations, fraction }) {
+  const overall = ((iteration - 1) + fraction) / maxIterations;
+  const stageText = stage === 'pheromones'
+    ? 'atualizando feromônios'
+    : 'formigas percorrendo as cidades';
+  ui.setProgress(overall, `Iteração ${iteration}/${maxIterations}: ${stageText}`);
+}
+
+function refreshPoints() {
+  const all = points.all();
+  mapView.setPoints(all);
+  ui.renderPoints(all);
+  ui.setSpan(maxSpanKm(all));
+  ui.setPerformance(all.length);
+}
+
+function suggestAnts(count) {
+  ui.setAnts(Math.max(1, Math.min(100, Math.floor(count / 2) || 1)));
+}
+
+async function applyPreset(id, { initial }) {
+  if (!catalog) return;
+  const mine = ++presetToken;
+  const wasRunning = running;
+  let preset;
+  try {
+    preset = await catalog.load(id);
+  } catch {
+    ui.banner('points', 'Não foi possível carregar o preset.');
+    return;
+  }
+  if (mine !== presetToken) return;
+  stopAndClear(wasRunning ? 'Simulação anterior cancelada.' : (initial ? '' : 'Preset carregado.'));
+  if (!initial && wasRunning) ui.setLive('Simulação anterior cancelada.');
+  else if (!initial) ui.setLive(`${preset.name} carregado.`);
+  points.replace(preset.places.map((place) => ({ ...place, source: 'preset' })));
+  refreshPoints();
+  suggestAnts(points.count());
+  if (!initial && Number.isFinite(preset.center.lng) && Number.isFinite(preset.center.lat)) {
+    mapView.flyTo(preset.center.lng, preset.center.lat, preset.zoom);
+  }
+  if (initial) ui.setLive('Manhattan na tela. Clique no mapa ou simule.');
+}
+
+async function sampleVisible() {
+  const bounds = mapView.getBounds();
+  if (!bounds) {
+    ui.banner('points', 'O mapa ainda não está pronto.');
+    return;
+  }
+  const wanted = ui.sampleCount();
+  const room = MAX_POINTS - points.count();
+  if (room <= 0) {
+    ui.banner('points', 'O limite é 100 pontos.');
+    return;
+  }
+  const take = Math.min(wanted, room);
+  const had = hadWork();
+  stopAndClear(had ? 'Pontos alterados. Simulação zerada.' : null);
+  for (const place of randomCoordinates(bounds, take)) {
+    sampleSeq += 1;
+    points.add({ name: `Sorteio ${sampleSeq}`, ...place, source: 'sample' });
+  }
+  refreshPoints();
+  ui.setLive(`${take.toLocaleString('pt-BR')} pontos sorteados na área visível.`);
+  if (take < wanted) ui.banner('points', `O limite é 100 pontos. Foram adicionados ${take}.`);
+}
+
+async function loadPois() {
+  if (poiBusy) return;
+  const bounds = mapView.getBounds();
+  if (!bounds) {
+    ui.banner('poi', 'O mapa ainda não está pronto.');
+    return;
+  }
+  poiBusy = true;
+  ui.setPoiBusy(true);
+  try {
+    const pois = await overpass.search(ui.poiCategory(), bounds);
+    if (!pois.length) {
+      ui.banner('poi', 'Nenhum lugar desse tipo na área visível. Use um preset ou sorteie pontos.');
+      return;
+    }
+    const existing = points.all();
+    const fresh = pois.filter((poi) => {
+      if (existing.some((point) => point.osmKey === poi.id)) return false;
+      if (existing.some((point) => haversineKm(point, poi) < 0.035)) return false;
+      return true;
+    });
+    if (!fresh.length) {
+      ui.banner('poi', 'Esses POIs já estão no mapa. O restante da simulação continua disponível.');
+      return;
+    }
+    if (points.count() >= MAX_POINTS) {
+      ui.banner('points', 'O limite é 100 pontos.');
+      return;
+    }
+    let added = 0;
+    const had = hadWork();
+    stopAndClear(had ? 'Pontos alterados. Simulação zerada.' : null);
+    for (const poi of fresh) {
+      const result = points.add({
+        name: poi.name,
+        lng: poi.lng,
+        lat: poi.lat,
+        source: 'poi',
+        osmKey: poi.id,
+      });
+      if (result.ok) added += 1;
+      if (points.count() >= MAX_POINTS) break;
+    }
+    refreshPoints();
+    if (!added) {
+      ui.banner('poi', 'Esses POIs já estão no mapa. O restante da simulação continua disponível.');
+    } else {
+      ui.setLive(`${added.toLocaleString('pt-BR')} pontos de interesse adicionados.`);
+      if (points.count() >= MAX_POINTS) ui.banner('points', 'O limite é 100 pontos.');
+    }
+  } catch (error) {
+    if (error?.code === 'bbox') {
+      ui.banner('poi', 'Aproxime o mapa para buscar POIs. A área visível está grande demais.');
+    } else {
+      ui.banner('poi', 'Não foi possível buscar POIs. Use um preset ou sorteie pontos na área visível.');
+    }
+  } finally {
+    poiBusy = false;
+    ui.setPoiBusy(false);
+  }
+}
+
+async function simulate() {
+  if (running) return;
+  const all = points.all();
+  if (all.length < 2) {
+    ui.banner('points', 'Adicione pelo menos 2 pontos para simular.');
+    return;
+  }
+  const my = ++token;
+  running = true;
+  aco = null;
+  ui.setRunning(true);
+  ui.setIsolate(false);
+  mapView.setIsolate(false);
+  ui.resetStats();
+  ui.setLive('Simulando…');
+  ui.setBusy(true);
+  ui.setProgress(0, 'Preparando simulação…');
+  const settings = ui.params();
+  ui.logActivity(
+    `Simulação iniciada: ${all.length} pontos, ${settings.numAnts} formigas, ${settings.maxIterations} iterações${settings.isFullSpeed ? ' (velocidade máxima)' : ''}`,
+  );
+  const names = new Map(all.map((point) => [point.id, point.name]));
+  const mode = ui.metricMode();
+  let distances = buildHaversineMatrix(all);
+  let geometries = null;
+  let report = null;
+
+  if (mode === 'osrm') {
+    ui.setMetric('osrm');
+    ui.setLive('Consultando a malha viária…');
+    try {
+      report = await router.network(all, {
+        shouldAbort: () => my !== token,
+        onProgress: (text) => {
+          if (my !== token) return;
+          ui.setRoadProgress(text);
+          ui.setLive(text);
+          ui.setProgress(null, text);
+        },
+      });
+    } catch {
+      if (my !== token) return;
+      distances = buildHaversineMatrix(all);
+      report = { source: 'haversine', reason: 'both', distances };
+      ui.banner('route', 'Erro ao consultar as ruas. Esta simulação usa linha reta (haversine).');
+    }
+    if (my !== token || report?.aborted) return;
+    distances = report.distances;
+    geometries = report.geometries;
+    const notice = roadNotice(report);
+    if (notice) ui.banner('route', notice);
+  } else {
+    report = { source: 'haversine', chosen: true };
+    router.forget();
+  }
+
+  if (my !== token) return;
+  effectiveMetric = report.source === 'osm' || report.source === 'osrm' ? report.source : 'haversine';
+  ui.setMetric(report.chosen ? 'haversine' : report);
+  const serial = mapView.showEdges(all, geometries);
+  await mapView.edgesReady(serial);
+  if (my !== token) return;
+
+  const active = new ACO(all.map((point) => point.id), distances, {
+    ...ui.params(),
+    onAntMove: async (antId, fromId, toId) => {
+      if (my !== token || active.cancelled) return;
+      const spec = await router.ensureGeometry(fromId, toId, {
+        shouldAbort: () => my !== token || active.cancelled,
+      });
+      if (my !== token || active.cancelled) return;
+      if (spec) mapView.setEdgeGeometry(edgeKey(fromId, toId), spec);
+      const params = ui.params();
+      await mapView.animateAnt(
+        antId,
+        fromId,
+        toId,
+        params.isFullSpeed ? 0 : params.delayMs,
+        () => my !== token || active.cancelled,
+      );
+    },
+    onPheromoneUpdate: (edgeId, level) => {
+      if (my !== token) return;
+      mapView.setPheromone(edgeId, level);
+    },
+    onProgress: handleProgress,
+    onIterationComplete: (iteration, route, distance) => {
+      if (my !== token) return;
+      ui.setIteration(iteration);
+      if (Number.isFinite(distance)) ui.setBest(distance);
+      if (route) mapView.setBestRoute(route);
+      const total = active.maxIterations;
+      ui.setProgress(iteration / total, `Iteração ${iteration}/${total} concluída`);
+      const bestText = Number.isFinite(distance) ? `${formatKm(distance)} km` : '-';
+      ui.logActivity(`Iteração ${iteration}/${total} concluída. Melhor distância: ${bestText}`);
+    },
+  });
+  aco = active;
+
+  try {
+    const result = await active.start();
+    if (my !== token || result.cancelled) return;
+    ui.setLive('Simulação concluída.');
+    if (result.route) mapView.setBestRoute(result.route);
+    const routeText = result.route ? result.route.map((id) => names.get(id) ?? id).join(' → ') : '-';
+    ui.setProgress(1, 'Simulação concluída');
+    ui.logActivity(`Concluída. Melhor rota: ${routeText}`, 'success');
+  } catch {
+    if (my !== token) return;
+    ui.banner('route', 'Erro ao executar a simulação.');
+    ui.setLive('A simulação parou por um erro.');
+    ui.setProgress(null, 'Erro na simulação');
+    ui.logActivity('A simulação parou por um erro.', 'error');
+  } finally {
+    if (my === token) {
+      running = false;
+      aco = null;
+      ui.setRunning(false);
+      ui.setBusy(false);
+    }
+  }
+}
+
+async function boot() {
+  ui.setMetric('haversine');
+  ui.setIsolate(false);
+  ui.renderPoints([]);
+  ui.setPerformance(0);
+  ui.setSpan(0);
+  ui.setLive('Carregando o mapa…');
+  await mapView.ready;
+  document.documentElement.dataset.mapReady = 'true';
+  try {
+    catalog = await loadPresetCatalog();
+    ui.setPresets(catalog.list, 'manhattan');
+    await applyPreset('manhattan', { initial: true });
+  } catch {
+    ui.banner('points', 'Não foi possível carregar os presets locais.');
+    ui.setLive('Mapa pronto. Adicione pontos para simular.');
+  }
+
+  window.__caixeiro = {
+    get points() { return points.all(); },
+    get running() { return running; },
+    get metric() { return effectiveMetric; },
+    get token() { return token; },
+    map: mapView.getMap(),
+    edgeIds: () => mapView.edgeIds(),
+    edgeState: (id) => mapView.getEdgeState(id),
+    edgeGeometry: (id) => mapView.edgeGeometry(id),
+    antCount: () => mapView.antCount(),
+    antPositions: () => mapView.antPositions(),
+    place: (lng, lat, name) => {
+      markSeq += 1;
+      const added = points.add({
+        name: name || `Marcação ${markSeq}`,
+        lng,
+        lat,
+        source: 'click',
+      });
+      if (!added.ok) return false;
+      refreshPoints();
+      return true;
+    },
+    style: () => mapView.getTheme(),
+  };
+}
+
+function roadNotice(report) {
+  if (!report) return null;
+  if (report.source === 'haversine' && report.reason === 'area-both') {
+    return 'A área passa de cerca de 3 km e o OSRM não respondeu. Esta simulação usa linha reta (haversine).';
+  }
+  if (report.source === 'haversine' && report.reason === 'both') {
+    return 'A malha viária e o OSRM não responderam. Esta simulação usa linha reta (haversine).';
+  }
+  if (report.source === 'osrm' && report.reason === 'area') {
+    const extra = report.partial ? ' Algumas ligações ficaram em linha reta.' : '';
+    return `A área dos pontos passa de cerca de 3 km. A métrica é ruas via OSRM.${extra}`;
+  }
+  if (report.source === 'osrm') {
+    const extra = report.partial ? ' Algumas ligações ficaram em linha reta.' : '';
+    return `A malha viária não ficou disponível. A métrica é ruas via OSRM.${extra}`;
+  }
+  if (report.source === 'osm' && report.partial) {
+    return 'Algumas ligações não tinham caminho na malha e foram medidas em linha reta.';
+  }
+  if (report.source === 'osm' && report.farIds?.length) {
+    return 'Algum ponto ficou longe da rua mais próxima. O caminho ainda entra na malha.';
+  }
+  return null;
+}
+
+boot();

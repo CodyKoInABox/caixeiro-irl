@@ -1,0 +1,16 @@
+{
+  "id": "belo-horizonte",
+  "name": "Belo Horizonte",
+  "center": { "lng": -43.95, "lat": -19.91 },
+  "zoom": 12,
+  "places": [
+    { "name": "Praça da Liberdade", "lng": -43.93804, "lat": -19.93187 },
+    { "name": "Mercado Central", "lng": -43.94311, "lat": -19.92296 },
+    { "name": "Parque Municipal", "lng": -43.93366, "lat": -19.9237 },
+    { "name": "Praça da Savassi", "lng": -43.93517, "lat": -19.93824 },
+    { "name": "Mineirão", "lng": -43.97112, "lat": -19.86596 },
+    { "name": "Igreja da Pampulha", "lng": -43.97955, "lat": -19.85846 },
+    { "name": "Praça do Papa", "lng": -43.91461, "lat": -19.95747 },
+    { "name": "Museu de Artes e Ofícios", "lng": -43.9332, "lat": -19.91631 }
+  ]
+}

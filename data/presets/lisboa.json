@@ -1,0 +1,16 @@
+{
+  "id": "lisboa",
+  "name": "Lisboa",
+  "center": { "lng": -9.17, "lat": 38.72 },
+  "zoom": 13,
+  "places": [
+    { "name": "Praça do Comércio", "lng": -9.13609, "lat": 38.7069 },
+    { "name": "Castelo de São Jorge", "lng": -9.13348, "lat": 38.71393 },
+    { "name": "Mosteiro dos Jerónimos", "lng": -9.20662, "lat": 38.69776 },
+    { "name": "Torre de Belém", "lng": -9.21593, "lat": 38.69159 },
+    { "name": "Elevador de Santa Justa", "lng": -9.13932, "lat": 38.71213 },
+    { "name": "Sé de Lisboa", "lng": -9.1328, "lat": 38.70982 },
+    { "name": "LX Factory", "lng": -9.17866, "lat": 38.7026 },
+    { "name": "Parque Eduardo VII", "lng": -9.15301, "lat": 38.72821 }
+  ]
+}

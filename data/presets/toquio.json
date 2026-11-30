@@ -1,0 +1,16 @@
+{
+  "id": "toquio",
+  "name": "Tóquio",
+  "center": { "lng": 139.752, "lat": 35.69 },
+  "zoom": 12,
+  "places": [
+    { "name": "Estação de Tóquio", "lng": 139.76712, "lat": 35.68124 },
+    { "name": "Sensō-ji", "lng": 139.79553, "lat": 35.7134 },
+    { "name": "Cruzamento de Shibuya", "lng": 139.70057, "lat": 35.65948 },
+    { "name": "Santuário Meiji", "lng": 139.69963, "lat": 35.67484 },
+    { "name": "Tokyo Skytree", "lng": 139.81071, "lat": 35.71005 },
+    { "name": "Palácio Imperial", "lng": 139.75069, "lat": 35.68385 },
+    { "name": "Jardim Shinjuku Gyoen", "lng": 139.70955, "lat": 35.68507 },
+    { "name": "Akihabara", "lng": 139.77389, "lat": 35.69853 }
+  ]
+}

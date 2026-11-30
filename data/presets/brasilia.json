@@ -1,0 +1,16 @@
+{
+  "id": "brasilia",
+  "name": "Brasília",
+  "center": { "lng": -47.88, "lat": -15.79 },
+  "zoom": 12,
+  "places": [
+    { "name": "Congresso Nacional", "lng": -47.86294, "lat": -15.80009 },
+    { "name": "Catedral Metropolitana", "lng": -47.87555, "lat": -15.79834 },
+    { "name": "Palácio do Planalto", "lng": -47.86077, "lat": -15.799 },
+    { "name": "Torre de TV", "lng": -47.89187, "lat": -15.79079 },
+    { "name": "Ponte JK", "lng": -47.82945, "lat": -15.82378 },
+    { "name": "Memorial JK", "lng": -47.91339, "lat": -15.78417 },
+    { "name": "Museu Nacional", "lng": -47.87816, "lat": -15.79739 },
+    { "name": "Universidade de Brasília", "lng": -47.87135, "lat": -15.758 }
+  ]
+}

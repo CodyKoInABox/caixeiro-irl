@@ -1,304 +1,277 @@
 /**
- * Ant Colony Optimization algorithm for TSP
+ * Otimização por colônia de formigas para o caixeiro viajante.
+ * A roleta, a evaporação, o depósito, o reforço da melhor rota e a
+ * velocidade máxima seguem a simulação original. Só a identificação
+ * das arestas mudou: chave ordenada e distâncias em quilômetros.
  */
-class ACO {
-    constructor(cities, distances, options = {}) {
-      this.cities = cities;
-      this.distances = distances;
-      this.numCities = cities.length;
-      this.edgeKeyCache = new Map();
-      
-      // Parameters
-      this.alpha = options.alpha || 1; // Pheromone importance
-      this.beta = options.beta || 2;   // Distance importance
-      this.rho = options.rho || 0.5;   // Evaporation rate
-      this.Q = options.Q || 100;       // Pheromone deposit factor
-      this.numAnts = options.numAnts || Math.floor(this.numCities / 2);
-      this.maxIterations = options.maxIterations || 10;
-      this.iterationDelay = options.iterationDelay || 500; // Delay between iterations in ms
-      this.bestPathReinforcement = options.bestPathReinforcement || false; // Enable best path reinforcement
-      this.isFullSpeed = options.isFullSpeed || false; // Full speed mode (no animation delays)
-      
-      // Initialize pheromones
-      this.pheromones = {};
-      for (let i = 0; i < this.numCities; i++) {
-        for (let j = 0; j < this.numCities; j++) {
-          if (i !== j) {
-            const key = this.getEdgeKey(this.cities[i], this.cities[j]);
-            this.pheromones[key] = 0.1; // Initial pheromone value
-          }
+import { edgeKey } from './geo.js';
+
+export class ACO {
+  constructor(cities, distances, options = {}) {
+    this.cities = cities;
+    this.distances = distances;
+    this.numCities = cities.length;
+
+    this.alpha = options.alpha ?? 1;
+    this.beta = options.beta ?? 2;
+    this.rho = options.rho ?? 0.5;
+    this.Q = options.Q ?? 100;
+    this.numAnts = options.numAnts || Math.max(1, Math.floor(this.numCities / 2));
+    this.maxIterations = options.maxIterations || 10;
+    this.iterationDelay = options.iterationDelay ?? 500;
+    this.bestPathReinforcement = options.bestPathReinforcement || false;
+    this.isFullSpeed = options.isFullSpeed || false;
+    this.random = options.random || Math.random;
+    this.edgeKeyCache = new Map();
+
+    this.pheromones = {};
+    for (let i = 0; i < this.numCities; i += 1) {
+      for (let j = 0; j < this.numCities; j += 1) {
+        if (i !== j) {
+          const key = this.getEdgeKey(this.cities[i], this.cities[j]);
+          this.pheromones[key] = 0.1;
         }
       }
-  
-      this.bestRoute = null;
-      this.bestDistance = Infinity;
-      this.currentIteration = 0;
-      this.ants = [];
-      
-      // Callbacks
-      this.onAntMove = options.onAntMove || (() => {});
-      this.onPheromoneUpdate = options.onPheromoneUpdate || (() => {});
-      this.onIterationComplete = options.onIterationComplete || (() => {});
-      this.onProgress = options.onProgress || (() => {});
     }
 
-    reportProgress(stage, fraction) {
-      this.onProgress({
-        stage,
-        iteration: this.currentIteration + 1,
-        maxIterations: this.maxIterations,
-        fraction
+    this.bestRoute = null;
+    this.bestDistance = Infinity;
+    this.currentIteration = 0;
+    this.ants = [];
+    this.cancelled = false;
+    this._clearSleep = null;
+
+    this.onAntMove = options.onAntMove || (() => {});
+    this.onPheromoneUpdate = options.onPheromoneUpdate || (() => {});
+    this.onIterationComplete = options.onIterationComplete || (() => {});
+    this.onProgress = options.onProgress || (() => {});
+  }
+
+  reportProgress(stage, fraction) {
+    this.onProgress({
+      stage,
+      iteration: this.currentIteration + 1,
+      maxIterations: this.maxIterations,
+      fraction,
+    });
+  }
+
+  getEdgeKey(cityA, cityB) {
+    let row = this.edgeKeyCache.get(cityA);
+    if (!row) {
+      row = new Map();
+      this.edgeKeyCache.set(cityA, row);
+    }
+    let key = row.get(cityB);
+    if (key === undefined) {
+      key = edgeKey(cityA, cityB);
+      row.set(cityB, key);
+    }
+    return key;
+  }
+
+  cancel() {
+    this.cancelled = true;
+    if (this._clearSleep) this._clearSleep();
+  }
+
+  sleep(ms) {
+    if (this.cancelled || ms <= 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this._clearSleep = null;
+        resolve();
+      }, ms);
+      this._clearSleep = () => {
+        clearTimeout(timer);
+        this._clearSleep = null;
+        resolve();
+      };
+    });
+  }
+
+  async start() {
+    this.cancelled = false;
+    this.currentIteration = 0;
+    this.bestRoute = null;
+    this.bestDistance = Infinity;
+
+    while (this.currentIteration < this.maxIterations) {
+      if (this.cancelled) break;
+      await this.runIteration();
+      if (this.cancelled) break;
+
+      this.currentIteration += 1;
+      this.onIterationComplete(this.currentIteration, this.bestRoute, this.bestDistance);
+
+      if (!this.isFullSpeed) {
+        await this.sleep(this.iterationDelay);
+      }
+    }
+
+    return {
+      route: this.bestRoute,
+      distance: this.bestDistance,
+      cancelled: this.cancelled,
+    };
+  }
+
+  async runIteration() {
+    this.ants = [];
+    for (let i = 0; i < this.numAnts; i += 1) {
+      const startCity = this.cities[Math.floor(this.random() * this.numCities)];
+      this.ants.push({
+        id: i,
+        currentCity: startCity,
+        visitedCities: [startCity],
+        visited: new Set([startCity]),
+        totalDistance: 0,
       });
     }
-  
-    getEdgeKey(cityA, cityB) {
-      let row = this.edgeKeyCache.get(cityA);
-      if (!row) {
-        row = new Map();
-        this.edgeKeyCache.set(cityA, row);
-      }
-      let key = row.get(cityB);
-      if (key === undefined) {
-        key = [cityA, cityB].sort().join('-');
-        row.set(cityB, key);
-      }
-      return key;
-    }
-  
-    async start() {
-      this.currentIteration = 0;
-      this.bestRoute = null;
-      this.bestDistance = Infinity;
-      
-      while (this.currentIteration < this.maxIterations) {
-        await this.runIteration();
-        this.currentIteration++;
-        
-        // Update the best route if needed
-        this.onIterationComplete(this.currentIteration, this.bestRoute, this.bestDistance);
-        
-        // Add a small delay to visualize iterations, but skip if in full speed mode
-        if (!this.isFullSpeed) {
-          await new Promise(resolve => setTimeout(resolve, this.iterationDelay));
-        }
-      }
-      
-      return {
-        route: this.bestRoute,
-        distance: this.bestDistance
-      };
-    }
-  
-    async runIteration() {
-      // Create ants and position them
-      this.ants = [];
-      for (let i = 0; i < this.numAnts; i++) {
-        const startCity = this.cities[Math.floor(Math.random() * this.numCities)];
-        this.ants.push({
-          id: i,
-          currentCity: startCity,
-          visitedCities: [startCity],
-          visited: new Set([startCity]),
-          totalDistance: 0
-        });
-      }
-  
-      this.reportProgress('ants', 0);
 
-      // Move ants until all cities are visited
-      for (let stepCount = 1; stepCount < this.numCities; stepCount++) {
-        for (const ant of this.ants) {
-          const nextCity = await this.chooseNextCity(ant);
-          if (nextCity) {
-            const distance = this.distances[this.getEdgeKey(ant.currentCity, nextCity)];
-            ant.totalDistance += distance;
-            
-            // Animate ant movement, but skip animation in full speed mode
-            if (!this.isFullSpeed) {
-              await this.onAntMove(ant.id, ant.currentCity, nextCity, distance);
-            }
-            
-            ant.currentCity = nextCity;
-            ant.visitedCities.push(nextCity);
-            ant.visited.add(nextCity);
-          }
-        }
-        this.reportProgress('ants', stepCount / this.numCities);
-      }
-      
-      // Complete the tours by returning to start
+    this.reportProgress('ants', 0);
+    for (let stepCount = 1; stepCount < this.numCities; stepCount += 1) {
+      if (this.cancelled) return;
       for (const ant of this.ants) {
-        const startCity = ant.visitedCities[0];
-        const distance = this.distances[this.getEdgeKey(ant.currentCity, startCity)];
-        ant.totalDistance += distance;
-        
-        // Animate final return movement, but skip animation in full speed mode
-        if (!this.isFullSpeed) {
-          await this.onAntMove(ant.id, ant.currentCity, startCity, distance);
-        }
-        
-        ant.visitedCities.push(startCity);
-      }
-      
-      // Update pheromones
-      this.reportProgress('pheromones', 0);
-      await this.updatePheromones();
-      
-      // Update best route
-      for (const ant of this.ants) {
-        if (ant.totalDistance < this.bestDistance) {
-          this.bestDistance = ant.totalDistance;
-          this.bestRoute = [...ant.visitedCities];
-        }
-      }
-    }
-  
-    async chooseNextCity(ant) {
-      const unvisitedCities = this.cities.filter(city => !ant.visited.has(city));
-      
-      if (unvisitedCities.length === 0) {
-        return null;
-      }
-      
-      // Calculate probabilities for each unvisited city
-      const probabilities = [];
-      let totalProbability = 0;
-      
-      for (const city of unvisitedCities) {
-        const edge = this.getEdgeKey(ant.currentCity, city);
-        const pheromone = Math.pow(this.pheromones[edge], this.alpha);
-        const distance = this.distances[edge];
-        const visibility = Math.pow(1 / distance, this.beta);
-        const probability = pheromone * visibility;
-        
-        probabilities.push({
-          city,
-          probability
-        });
-        
-        totalProbability += probability;
-      }
-      
-      // Normalize probabilities
-      for (const item of probabilities) {
-        item.probability /= totalProbability;
-      }
-      
-      // Select next city using roulette wheel selection
-      const random = Math.random();
-      let cumulativeProbability = 0;
-      
-      for (const item of probabilities) {
-        cumulativeProbability += item.probability;
-        if (random <= cumulativeProbability) {
-          return item.city;
-        }
-      }
-      
-      // Fallback to first city if roulette fails
-      return unvisitedCities[0];
-    }
-  
-    async updatePheromones() {
-      // Evaporation
-      for (const edge in this.pheromones) {
-        this.pheromones[edge] *= (1 - this.rho);
-      }
-      
-      // Find best ant in current iteration
-      let bestAnt = null;
-      let bestAntDistance = Infinity;
-      
-      for (const ant of this.ants) {
-        if (ant.totalDistance < bestAntDistance) {
-          bestAntDistance = ant.totalDistance;
-          bestAnt = ant;
-        }
-      }
-      
-      // Deposit
-      for (const ant of this.ants) {
-        const contribution = this.Q / ant.totalDistance;
-        
-        for (let i = 0; i < ant.visitedCities.length - 1; i++) {
-          const cityA = ant.visitedCities[i];
-          const cityB = ant.visitedCities[i + 1];
-          const edge = this.getEdgeKey(cityA, cityB);
-          
-          this.pheromones[edge] += contribution;
-          
-          // Best path reinforcement - extra pheromone for the best ant if enabled
-          if (this.bestPathReinforcement && ant === bestAnt) {
-            this.pheromones[edge] += contribution * 2; // Double pheromone for best ant
-          }
-          
-          // Notify about pheromone update for visualization, but skip animation in full speed mode
+        if (this.cancelled) return;
+        const nextCity = await this.chooseNextCity(ant);
+        if (nextCity) {
+          const distance = this.distances[this.getEdgeKey(ant.currentCity, nextCity)];
+          ant.totalDistance += distance;
+
           if (!this.isFullSpeed) {
-            await this.onPheromoneUpdate(edge, this.pheromones[edge]);
+            await this.onAntMove(ant.id, ant.currentCity, nextCity, distance);
           }
+
+          ant.currentCity = nextCity;
+          ant.visitedCities.push(nextCity);
+          ant.visited.add(nextCity);
         }
       }
-      
-      // Global best path reinforcement (always apply to the all-time best path)
-      if (this.bestPathReinforcement && this.bestRoute) {
-        const bestPathContribution = this.Q / this.bestDistance * 1.5; // 50% more than normal
-        
-        for (let i = 0; i < this.bestRoute.length - 1; i++) {
-          const cityA = this.bestRoute[i];
-          const cityB = this.bestRoute[i + 1];
-          const edge = this.getEdgeKey(cityA, cityB);
-          
-          this.pheromones[edge] += bestPathContribution;
-          
-          // Notify about pheromone update for visualization, but skip animation in full speed mode
-          if (!this.isFullSpeed) {
-            await this.onPheromoneUpdate(edge, this.pheromones[edge]);
-          }
-        }
+      this.reportProgress('ants', stepCount / this.numCities);
+    }
+
+    if (this.cancelled) return;
+
+    for (const ant of this.ants) {
+      if (this.cancelled) return;
+      const startCity = ant.visitedCities[0];
+      const distance = this.distances[this.getEdgeKey(ant.currentCity, startCity)];
+      ant.totalDistance += distance;
+
+      if (!this.isFullSpeed) {
+        await this.onAntMove(ant.id, ant.currentCity, startCity, distance);
       }
-      
-      // If in full speed mode, update the visualization once at the end of the update
-      if (this.isFullSpeed) {
-        // Update pheromone visualization for all edges at once
-        for (const edge in this.pheromones) {
-          this.onPheromoneUpdate(edge, this.pheromones[edge]);
-        }
+
+      ant.visitedCities.push(startCity);
+    }
+
+    if (this.cancelled) return;
+    this.reportProgress('pheromones', 0);
+    await this.updatePheromones();
+    if (this.cancelled) return;
+
+    for (const ant of this.ants) {
+      if (ant.totalDistance < this.bestDistance) {
+        this.bestDistance = ant.totalDistance;
+        this.bestRoute = [...ant.visitedCities];
       }
-    }
-  
-    setAlpha(alpha) {
-      this.alpha = alpha;
-    }
-  
-    setBeta(beta) {
-      this.beta = beta;
-    }
-    
-    setIterationDelay(delay) {
-      this.iterationDelay = delay;
-    }
-    
-    setMaxIterations(maxIterations) {
-      this.maxIterations = maxIterations;
-    }
-    
-    setNumAnts(numAnts) {
-      this.numAnts = numAnts;
-    }
-    
-    setEvaporationRate(rate) {
-      this.rho = rate;
-    }
-    
-    setPheromoneConstant(constant) {
-      this.Q = constant;
-    }
-    
-    setBestPathReinforcement(enabled) {
-      this.bestPathReinforcement = enabled;
-    }
-    
-    setFullSpeed(enabled) {
-      this.isFullSpeed = enabled;
     }
   }
+
+  async chooseNextCity(ant) {
+    const unvisitedCities = this.cities.filter((city) => !ant.visited.has(city));
+    if (unvisitedCities.length === 0) return null;
+
+    const probabilities = [];
+    let totalProbability = 0;
+
+    for (const city of unvisitedCities) {
+      const edge = this.getEdgeKey(ant.currentCity, city);
+      const pheromone = this.pheromones[edge] ** this.alpha;
+      const distance = this.distances[edge];
+      const visibility = (1 / distance) ** this.beta;
+      const probability = pheromone * visibility;
+      probabilities.push({ city, probability });
+      totalProbability += probability;
+    }
+
+    for (const item of probabilities) {
+      item.probability /= totalProbability;
+    }
+
+    const random = this.random();
+    let cumulativeProbability = 0;
+    for (const item of probabilities) {
+      cumulativeProbability += item.probability;
+      if (random <= cumulativeProbability) return item.city;
+    }
+
+    return unvisitedCities[0];
+  }
+
+  async updatePheromones() {
+    for (const edge in this.pheromones) {
+      this.pheromones[edge] *= (1 - this.rho);
+    }
+
+    let bestAnt = null;
+    let bestAntDistance = Infinity;
+    for (const ant of this.ants) {
+      if (ant.totalDistance < bestAntDistance) {
+        bestAntDistance = ant.totalDistance;
+        bestAnt = ant;
+      }
+    }
+
+    for (const ant of this.ants) {
+      if (this.cancelled) return;
+      const contribution = this.Q / ant.totalDistance;
+      for (let i = 0; i < ant.visitedCities.length - 1; i += 1) {
+        if (this.cancelled) return;
+        const cityA = ant.visitedCities[i];
+        const cityB = ant.visitedCities[i + 1];
+        const edge = this.getEdgeKey(cityA, cityB);
+        this.pheromones[edge] += contribution;
+        if (this.bestPathReinforcement && ant === bestAnt) {
+          this.pheromones[edge] += contribution * 2;
+        }
+        if (!this.isFullSpeed) {
+          await this.onPheromoneUpdate(edge, this.pheromones[edge]);
+        }
+      }
+    }
+
+    if (this.cancelled) return;
+
+    if (this.bestPathReinforcement && this.bestRoute) {
+      const bestPathContribution = (this.Q / this.bestDistance) * 1.5;
+      for (let i = 0; i < this.bestRoute.length - 1; i += 1) {
+        if (this.cancelled) return;
+        const cityA = this.bestRoute[i];
+        const cityB = this.bestRoute[i + 1];
+        const edge = this.getEdgeKey(cityA, cityB);
+        this.pheromones[edge] += bestPathContribution;
+        if (!this.isFullSpeed) {
+          await this.onPheromoneUpdate(edge, this.pheromones[edge]);
+        }
+      }
+    }
+
+    if (this.isFullSpeed) {
+      for (const edge in this.pheromones) {
+        this.onPheromoneUpdate(edge, this.pheromones[edge]);
+      }
+    }
+  }
+
+  setAlpha(alpha) { this.alpha = alpha; }
+  setBeta(beta) { this.beta = beta; }
+  setIterationDelay(delay) { this.iterationDelay = delay; }
+  setMaxIterations(maxIterations) { this.maxIterations = maxIterations; }
+  setNumAnts(numAnts) { this.numAnts = numAnts; }
+  setEvaporationRate(rate) { this.rho = rate; }
+  setPheromoneConstant(constant) { this.Q = constant; }
+  setBestPathReinforcement(enabled) { this.bestPathReinforcement = enabled; }
+  setFullSpeed(enabled) { this.isFullSpeed = enabled; }
+}
