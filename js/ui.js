@@ -220,8 +220,53 @@ export function createUI() {
       $('best-distance').textContent = '—';
     },
     setMetric(metric) {
-      $('metric-label').textContent = metric === 'osrm' ? 'ruas' : 'linha reta';
-      document.documentElement.dataset.metric = metric === 'osrm' ? 'osrm' : 'haversine';
+      const label = $('metric-label');
+      const source = $('road-source');
+      const report = typeof metric === 'string' ? { source: metric, chosen: metric === 'haversine' } : (metric || { source: 'haversine', chosen: true });
+      const kind = report.source || 'haversine';
+      if (kind === 'haversine' && report.chosen) {
+        label.textContent = 'linha reta';
+        document.documentElement.dataset.metric = 'haversine';
+        source.hidden = true;
+        source.textContent = '';
+        return;
+      }
+      if (kind === 'osrm' && !report.reason && !report.distances) {
+        label.textContent = 'ruas';
+        document.documentElement.dataset.metric = 'osrm';
+        source.hidden = false;
+        source.textContent = 'ordem: malha OSM → OSRM → linha reta';
+        return;
+      }
+      if (kind === 'osm') {
+        label.textContent = 'ruas (malha OSM)';
+        document.documentElement.dataset.metric = 'osm';
+        source.hidden = false;
+        source.textContent = report.partial
+          ? 'ordem: malha OSM, com ligações em linha reta'
+          : 'ordem: malha OSM';
+        return;
+      }
+      if (kind === 'osrm') {
+        label.textContent = 'ruas via OSRM';
+        document.documentElement.dataset.metric = 'osrm';
+        source.hidden = false;
+        source.textContent = report.reason === 'area'
+          ? 'ordem: área acima de 3 km → OSRM'
+          : 'ordem: malha indisponível → OSRM';
+        return;
+      }
+      label.textContent = 'linha reta';
+      document.documentElement.dataset.metric = 'haversine';
+      source.hidden = false;
+      source.textContent = report.reason === 'area-both'
+        ? 'ordem: área acima de 3 km → OSRM indisponível → linha reta'
+        : 'ordem: malha indisponível → OSRM indisponível → linha reta';
+    },
+    setRoadProgress(text) {
+      const source = $('road-source');
+      source.hidden = false;
+      source.textContent = text;
     },
     setIsolate(on) {
       isolateButton.setAttribute('aria-pressed', on ? 'true' : 'false');

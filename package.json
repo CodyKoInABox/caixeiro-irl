@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/geo.test.js tests/aco.test.js tests/overpass.test.js",
+    "test": "node --test tests/geo.test.js tests/aco.test.js tests/overpass.test.js tests/astar.test.js tests/polyline.test.js tests/roads.test.js tests/routing.test.js",
     "serve": "node scripts/serve.mjs"
   },
   "engines": {

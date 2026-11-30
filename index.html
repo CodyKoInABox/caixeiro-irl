@@ -63,6 +63,7 @@
             <span>Iteração <strong id="iteration">0</strong></span>
             <span>Melhor distância <strong id="best-distance">—</strong></span>
             <span>Métrica <strong id="metric-label">linha reta</strong></span>
+            <span id="road-source" hidden></span>
             <span id="isolate-label">Só a melhor rota</span>
           </button>
         </div>
@@ -204,7 +205,7 @@
               <input id="metric-osrm" type="radio" name="metric" value="osrm">
               <span>Ruas</span>
             </label>
-            <p class="hint">O OSRM público calcula a matriz de carro e a geometria só da melhor rota. Se falhar, a conta volta sozinha para a linha reta.</p>
+            <p class="hint">Primeiro entra a malha de ruas do OpenStreetMap, numa área de até cerca de 3 km de lado. O A* acha o caminho de carro entre cada par, como um GPS, e a colônia usa essas distâncias. Se a malha não vier, o OSRM assume a métrica e o desenho. Se os dois falharem, a conta volta para a linha reta. A barra de estado mostra essa ordem.</p>
           </fieldset>
         </div>
       </details>
@@ -213,6 +214,7 @@
         <summary>Sobre</summary>
         <div class="block-body info">
           <p>O caixeiro viajante procura um ciclo curto que visita cada ponto uma vez e volta ao início. Esta página usa otimização por colônia de formigas (ACO) em cima de lugares reais.</p>
+          <p>Com a métrica “Ruas”, um A* percorre a malha viária e entrega a distância e a polilinha de cada ligação. A colônia escolhe a ordem dos pontos em cima dessa matriz. Cada formiga anda sobre a geometria da rua, não em linha reta.</p>
           <p><strong>Alfa</strong> aumenta a chance de seguir feromônio já depositado. <strong>Beta</strong> aumenta a chance de escolher a ligação mais curta. A visibilidade de uma aresta é o inverso da distância.</p>
           <p><strong>Velocidade</strong> atrasa a animação. <strong>Velocidade máxima</strong> tira esse atraso para chegar logo ao resultado. <strong>Iterações</strong> repetem a busca. <strong>Formigas</strong> são as viajantes de cada rodada.</p>
           <p><strong>Evaporação</strong> reduz o feromônio a cada rodada. <strong>Feromônio</strong> é a quantidade depositada, proporcional a uma constante dividida pelo comprimento da rota. <strong>Reforço da melhor rota</strong> dá depósito extra à melhor formiga da rodada e à melhor rota já vista.</p>
@@ -226,7 +228,7 @@
           <p class="hint">ρ é a evaporação, Q é a constante de depósito e L<sub>k</sub> é o comprimento da rota da formiga k, em quilômetros.</p>
           <h2>Créditos</h2>
           <p>Projeto original da disciplina de IA do Prof. Ney, feito pela equipe Sortphy: Maruan Biasi, Icaro Botelho, Gustavo Martins, Thiago Saraiva e Ricardo Falcão. Código em <a href="https://github.com/sortphy/caixeiro">github.com/sortphy/caixeiro</a> e demonstração em <a href="https://sortphy.github.io/caixeiro/">sortphy.github.io/caixeiro</a>.</p>
-          <p>Este fork, criado por CodyKoInABox, substitui o mapa procedural por mapas reais e mantém o algoritmo. Os dados do mapa são © OpenStreetMap contributors (ODbL). Os tiles e estilos vêm do OpenFreeMap. A busca usa o Photon e, se você pedir, as ruas usam o OSRM público e os POIs usam o Overpass.</p>
+          <p>Este fork, criado por CodyKoInABox, substitui o mapa procedural por mapas reais e mantém o algoritmo. Os dados do mapa são © OpenStreetMap contributors (ODbL). Os tiles e estilos vêm do OpenFreeMap. A busca usa o Photon. Os POIs e a malha viária usam o Overpass. Se a malha não responder, as ruas usam o OSRM público.</p>
         </div>
       </details>
     </aside>
