@@ -1,0 +1,16 @@
+{
+  "id": "sao-paulo",
+  "name": "São Paulo",
+  "center": { "lng": -46.655, "lat": -23.555 },
+  "zoom": 12,
+  "places": [
+    { "name": "Catedral da Sé", "lng": -46.63437, "lat": -23.55127 },
+    { "name": "MASP", "lng": -46.65596, "lat": -23.5615 },
+    { "name": "Parque Ibirapuera", "lng": -46.65852, "lat": -23.58771 },
+    { "name": "Mercado Municipal", "lng": -46.62952, "lat": -23.54173 },
+    { "name": "Pinacoteca", "lng": -46.63392, "lat": -23.53427 },
+    { "name": "Estação da Luz", "lng": -46.63539, "lat": -23.53512 },
+    { "name": "Beco do Batman", "lng": -46.68667, "lat": -23.55649 },
+    { "name": "Theatro Municipal", "lng": -46.63864, "lat": -23.54528 }
+  ]
+}

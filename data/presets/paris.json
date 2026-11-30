@@ -1,0 +1,16 @@
+{
+  "id": "paris",
+  "name": "Paris",
+  "center": { "lng": 2.34, "lat": 48.862 },
+  "zoom": 13,
+  "places": [
+    { "name": "Notre-Dame", "lng": 2.35005, "lat": 48.85294 },
+    { "name": "Louvre", "lng": 2.33584, "lat": 48.86099 },
+    { "name": "Torre Eiffel", "lng": 2.2945, "lat": 48.85826 },
+    { "name": "Sacré-Cœur", "lng": 2.34302, "lat": 48.88681 },
+    { "name": "Arco do Triunfo", "lng": 2.29504, "lat": 48.87378 },
+    { "name": "Museu d'Orsay", "lng": 2.32658, "lat": 48.85992 },
+    { "name": "Centre Pompidou", "lng": 2.35242, "lat": 48.8605 },
+    { "name": "Jardim de Luxemburgo", "lng": 2.33641, "lat": 48.84672 }
+  ]
+}

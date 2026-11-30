@@ -1,0 +1,18 @@
+{
+  "id": "manhattan",
+  "name": "Manhattan, Nova York",
+  "center": { "lng": -73.9855, "lat": 40.758 },
+  "zoom": 12,
+  "places": [
+    { "name": "Times Square", "lng": -73.9859, "lat": 40.75726 },
+    { "name": "Empire State Building", "lng": -73.98566, "lat": 40.74844 },
+    { "name": "Museu Metropolitano de Arte", "lng": -73.96338, "lat": 40.77944 },
+    { "name": "Grand Central Terminal", "lng": -73.97725, "lat": 40.75269 },
+    { "name": "Washington Square Park", "lng": -73.9976, "lat": 40.7309 },
+    { "name": "One World Trade Center", "lng": -74.01319, "lat": 40.713 },
+    { "name": "MoMA", "lng": -73.9775, "lat": 40.76161 },
+    { "name": "Universidade Columbia", "lng": -73.96249, "lat": 40.80775 },
+    { "name": "Ponte do Brooklyn", "lng": -74.00234, "lat": 40.71057 },
+    { "name": "High Line", "lng": -74.00489, "lat": 40.7477 }
+  ]
+}

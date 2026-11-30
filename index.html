@@ -1,221 +1,236 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Caixeiro Viajante com ACO | Sortphy</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>Caixeiro viajante em mapas reais</title>
   <link rel="icon" href="img/sortphy.png">
+  <script>
+    try {
+      var stored = localStorage.getItem('color-scheme');
+      if (stored === 'light' || stored === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = stored;
+      }
+    } catch (error) {
+      /* sem armazenamento, o navegador segue o sistema */
+    }
+  </script>
+  <link rel="stylesheet" href="vendor/maplibre-gl.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="main-header">
-    <div class="header-content">
-      <img src="img/sortphy.png" alt="Sortphy Logo" class="logo">
-      <div class="header-text">
-        <h1>Caixeiro Viajante com ACO</h1>
-        <p>Originalmente feito por Equipe Sortphy - <a href="https://github.com/sortphy/caixeiro" target="_blank">github.com/Sortphy/caixeiro</a></p>
-        <p class="fork-credit"><strong>Fork criado por CodyKoInABox</strong></p>
+  <a class="skip-link" href="#map">Ir para o mapa</a>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="img/sortphy.png" alt="Sortphy" width="48" height="48">
+        <div>
+          <h1 id="titulo">Caixeiro viajante</h1>
+          <p>Fork de <a href="https://github.com/sortphy/caixeiro">Sortphy</a> por CodyKoInABox. Mapas reais, algoritmo ACO.</p>
+        </div>
       </div>
-    </div>
-  </header>
-  
-  <!-- City Generator Controls -->
-  <div class="city-gen-controls">
-    <div class="control-item">
-      <label for="city-count">Número de Cidades:</label>
-      <input type="number" id="city-count" min="4" max="100" value="4">
-      <button id="generate-map-btn">Gerar Mapa</button>
-    </div>
-    <div id="gen-warning" class="warning-message"></div>
-  </div>
-  
-  <div id="map-container">
-    <svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid meet">
-      <!-- Roads with hover data -->
-      <g class="edge" data-from="A" data-to="B" data-distance="10">
-        <line class="road" x1="200" y1="200" x2="141.7" y2="320.8" />
-      </g>
-      <g class="edge" data-from="A" data-to="C" data-distance="15">
-        <line class="road" x1="200" y1="200" x2="306.1" y2="49.0" />
-      </g>
-      <g class="edge" data-from="A" data-to="D" data-distance="20">
-        <line class="road" x1="200" y1="200" x2="15.5" y2="109.2" />
-      </g>
-      <g class="edge" data-from="B" data-to="C" data-distance="35">
-        <line class="road" x1="141.7" y1="320.8" x2="306.1" y2="49.0" />
-      </g>
-      <g class="edge" data-from="B" data-to="D" data-distance="25">
-        <line class="road" x1="141.7" y1="320.8" x2="15.5" y2="109.2" />
-      </g>
-      <g class="edge" data-from="C" data-to="D" data-distance="30">
-        <line class="road" x1="306.1" y1="49.0" x2="15.5" y2="109.2" />
-      </g>
+      <button type="button" id="theme-toggle" class="quiet" aria-pressed="false">
+        <span class="when-light">Tema escuro</span>
+        <span class="when-dark">Tema claro</span>
+      </button>
+    </header>
 
-      <!-- Cities on top -->
-      <circle id="A" class="city" cx="200" cy="200" r="8" />
-      <text class="city-label" x="200" y="200">A</text>
+    <main class="map-wrap">
+      <div id="map" role="region" aria-label="Mapa de ruas" tabindex="-1"></div>
+      <div class="map-banners" id="banners"></div>
+      <div class="map-footer">
+        <figure class="legend">
+          <figcaption class="visually-hidden">Legenda do mapa</figcaption>
+          <ul role="list">
+            <li><span class="swatch swatch-best" aria-hidden="true"></span> Melhor rota</li>
+            <li><span class="swatch swatch-ant" aria-hidden="true"></span> Formiga</li>
+            <li class="swatch-pheromone">
+              <span>Pouco feromônio</span>
+              <span class="gradient" aria-hidden="true"></span>
+              <span>Muito feromônio</span>
+            </li>
+          </ul>
+        </figure>
+        <p class="map-credit">
+          © OpenStreetMap contributors
+          · Estilo <a href="https://openfreemap.org/">OpenFreeMap</a>
+          · <a href="https://www.openstreetmap.org/copyright">dados do mapa</a>
+          · <a href="https://www.openstreetmap.org/fixthemap">Corrigir o mapa</a>
+        </p>
+        <div class="status-bar">
+          <button type="button" id="isolate-toggle" aria-pressed="false">
+            <span>Iteração <strong id="iteration">0</strong></span>
+            <span>Melhor distância <strong id="best-distance">—</strong></span>
+            <span>Métrica <strong id="metric-label">linha reta</strong></span>
+            <span id="isolate-label">Só a melhor rota</span>
+          </button>
+        </div>
+      </div>
+      <p id="live-status" class="visually-hidden" aria-live="polite"></p>
+    </main>
 
-      <circle id="B" class="city" cx="141.7" cy="320.8" r="8" />
-      <text class="city-label" x="141.7" y="320.8">B</text>
+    <aside class="panel" id="painel" aria-label="Controles da simulação">
+      <details class="block" open>
+        <summary>Pontos <span id="point-count">0</span></summary>
+        <div class="block-body">
+          <p id="span-line">Maior distância entre pontos: <strong id="span-km">—</strong></p>
 
-      <circle id="C" class="city" cx="306.1" cy="49.0" r="8" />
-      <text class="city-label" x="306.1" y="49.0">C</text>
+          <div class="field">
+            <label for="preset-select">Lugares de um preset</label>
+            <div class="row">
+              <select id="preset-select"></select>
+              <button type="button" id="preset-btn" class="primary">Carregar preset</button>
+            </div>
+            <p class="hint">Carregar substitui os pontos atuais. Se houver simulação, a corrida é cancelada.</p>
+          </div>
 
-      <circle id="D" class="city" cx="15.5" cy="109.2" r="8" />
-      <text class="city-label" x="15.5" y="109.2">D</text>
-    </svg>
-  </div>
-  <div id="distance-info"></div>
-  
-  <!-- Status Container -->
-  <div id="status-container">
-    <div id="status">Pronto para iniciar a simulação do algoritmo ACO</div>
-    <div class="stats">
-      <div class="stat-item">Iteração: <span id="iteration">0</span></div>
-      <div class="stat-item">Melhor Distância: <span id="best-distance">-</span></div>
-    </div>
-  </div>
-  
-  <!-- Controls -->
-  <div class="controls">
-    <div class="control-item">
-      <div class="slider-container">
-        <label for="delay-slider">Velocidade:</label>
-        <input type="range" id="delay-slider" min="1" max="1000" step="10" value="300">
-        <span id="delay-value" class="slider-value">300ms</span>
-      </div>
-    </div>
-    <div class="control-item">
-      <div class="slider-container">
-        <label for="alpha-slider">Alfa:</label>
-        <input type="range" id="alpha-slider" min="0.1" max="5" step="0.1" value="1">
-        <span id="alpha-value" class="slider-value">1</span>
-      </div>
-    </div>
-    <div class="control-item">
-      <div class="slider-container">
-        <label for="beta-slider">Beta:</label>
-        <input type="range" id="beta-slider" min="0.1" max="5" step="0.1" value="2">
-        <span id="beta-value" class="slider-value">2</span>
-      </div>
-    </div>
-    <div class="control-item">
-      <div class="slider-container">
-        <label for="iterations-slider">Iterações:</label>
-        <input type="range" id="iterations-slider" min="1" max="1000" step="1" value="10">
-        <span id="iterations-value" class="slider-value">10</span>
-      </div>
-    </div>
-    <div class="control-item">
-      <div class="slider-container">
-        <label for="ants-slider">Formigas:</label>
-        <input type="range" id="ants-slider" min="1" max="100" step="1" value="2">
-        <span id="ants-value" class="slider-value">2</span>
-      </div>
-    </div>
-    <div class="control-item">
-      <div class="slider-container">
-        <label for="evaporation-slider">Evaporação:</label>
-        <input type="range" id="evaporation-slider" min="0.1" max="1" step="0.05" value="0.5">
-        <span id="evaporation-value" class="slider-value">0.5</span>
-      </div>
-    </div>
-    <div class="control-item">
-      <div class="slider-container">
-        <label for="pheromone-slider">Feromônio:</label>
-        <input type="range" id="pheromone-slider" min="10" max="500" step="10" value="100">
-        <span id="pheromone-value" class="slider-value">100</span>
-      </div>
-    </div>
-    <div class="control-item toggle-container">
-      <label for="best-path-toggle">Reforço da Melhor Rota:</label>
-      <label class="switch">
-        <input type="checkbox" id="best-path-toggle">
-        <span class="slider round"></span>
-      </label>
-    </div>
-    <div class="control-item toggle-container">
-      <label for="full-speed-toggle">Velocidade Máxima:</label>
-      <label class="switch">
-        <input type="checkbox" id="full-speed-toggle">
-        <span class="slider round"></span>
-      </label>
-    </div>
-    <div class="button-container">
-      <button id="simulateBtn">Simular</button>
-      <button id="resetBtn">Reiniciar</button>
-    </div>
-  </div>
-  
-  <!-- Color legend -->
-  <div class="legend-container">
-    <div class="legend-title">Legenda de Cores</div>
-    <div class="legend-item">
-      <div class="color-sample best-path-sample"></div>
-      <div class="legend-text">Melhor caminho encontrado</div>
-    </div>
-    <div class="legend-item">
-      <div class="color-sample ant-path-sample"></div>
-      <div class="legend-text">Formiga em movimento</div>
-    </div>
-    <div class="legend-item pheromone-legend">
-      <div class="color-gradient">
-        <div class="gradient-low">Pouco feromônio</div>
-        <div class="gradient-bar"></div>
-        <div class="gradient-high">Muito feromônio</div>
-      </div>
-    </div>
-  </div>
-  
-  <!-- Info Box -->
-  <div class="info-box">
-    <div class="info-title">Sobre o Algoritmo</div>
-    <div class="info-content">
-      <p>Esta simulação usa Otimização por Colônia de Formigas (ACO) para resolver o Problema do Caixeiro Viajante (TSP).</p>
-      <p><strong>Alfa</strong> controla a influência dos feromônios. Valores mais altos fazem com que as formigas sigam caminhos existentes com maior probabilidade.</p>
-      <p><strong>Beta</strong> controla a influência das distâncias. Valores mais altos fazem com que as formigas escolham caminhos mais curtos com maior probabilidade.</p>
-      <p><strong>Velocidade</strong> controla a velocidade de animação das formigas e da simulação.</p>
-      <p><strong>Velocidade Máxima</strong> desativa todas as animações para obter o resultado mais rápido possível. Útil para testar muitas configurações rapidamente.</p>
-      <p><strong>Iterações</strong> define quantas vezes o algoritmo será executado. Mais iterações geralmente levam a melhores soluções.</p>
-      <p><strong>Formigas</strong> controla o número de formigas na simulação. Mais formigas exploram mais caminhos, mas podem tornar a simulação mais lenta.</p>
-      <p><strong>Evaporação</strong> controla a taxa de evaporação dos feromônios a cada iteração. Valores mais altos fazem com que os feromônios desapareçam mais rapidamente.</p>
-      <p><strong>Feromônio</strong> controla a quantidade de feromônio depositado por cada formiga. Valores mais altos criam caminhos mais intensos.</p>
-      <p><strong>Reforço da Melhor Rota</strong> quando ativado, permite que a formiga com a melhor rota deposite mais feromônios, acelerando a convergência para a solução.</p>
-      <p>Os pontos amarelos representam formigas viajando entre cidades. As linhas mudam de cor com base nos níveis de feromônio:</p>
-      <ul>
-        <li><strong>Rosa:</strong> Representa o melhor caminho encontrado até o momento.</li>
-        <li><strong>Verde → Vermelho:</strong> Indica a intensidade do feromônio. Caminhos que começam verdes têm pouco feromônio, enquanto caminhos que ficam vermelhos têm níveis altos de feromônio.</li>
-        <li><strong>Amarelo:</strong> Mostra temporariamente o caminho que uma formiga está percorrendo no momento.</li>
-      </ul>
-      
-      <div class="equation-container">
-        <h4>Fórmulas Matemáticas</h4>
-        <div class="equation">
-          <p><strong>Probabilidade de escolha do próximo caminho:</strong></p>
-          <div class="math-formula">
-            p<sub>ij</sub> = 
-            <div class="fraction">
-              <div class="numerator">[τ<sub>ij</sub>]<sup>α</sup> · [η<sub>ij</sub>]<sup>β</sup></div>
-              <div class="denominator">Σ [τ<sub>il</sub>]<sup>α</sup> · [η<sub>il</sub>]<sup>β</sup></div>
+          <search>
+            <form id="search-form" method="get" action="./">
+              <div class="field">
+                <label for="place-search">Buscar lugar</label>
+                <p id="search-hint" class="hint">A busca só move a câmera, depois de 3 caracteres. Clique no mapa para marcar um ponto.</p>
+                <div class="row">
+                  <input id="place-search" name="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-describedby="search-hint" placeholder="Cidade, bairro ou endereço">
+                  <button type="submit" class="primary">Buscar</button>
+                </div>
+                <ul id="search-results" role="list" hidden></ul>
+              </div>
+            </form>
+          </search>
+
+          <div class="field">
+            <label for="sample-count">Quantidade para sortear</label>
+            <div class="row">
+              <input id="sample-count" type="number" min="1" max="100" value="8" inputmode="numeric">
+              <button type="button" id="sample-btn">Sortear na área visível</button>
             </div>
           </div>
-          <p class="equation-desc">Onde τ<sub>ij</sub> é o nível de feromônio e η<sub>ij</sub> = 1/d<sub>ij</sub> é a visibilidade (inverso da distância).</p>
-        </div>
-        
-        <div class="equation">
-          <p><strong>Atualização de feromônio:</strong></p>
-          <div class="math-formula">
-            τ<sub>ij</sub> = (1-ρ) · τ<sub>ij</sub> + Σ Δτ<sub>ij</sub><sup>k</sup>
-          </div>
-          <p class="equation-desc">Onde ρ é a taxa de evaporação, e Δτ<sub>ij</sub><sup>k</sup> = Q/L<sub>k</sub> é a quantidade de feromônio depositada pela formiga k (Q é constante, L<sub>k</sub> é o comprimento do caminho).</p>
-        </div>
-      </div>
-    </div>
-  </div>
 
-  <script src="js/aco.js"></script>
-  <script src="js/ui.js"></script>
-  <script src="js/cityGen.js"></script>
-  <script src="js/main.js"></script>
+          <div class="field">
+            <label for="poi-category">POIs do mapa</label>
+            <div class="row">
+              <select id="poi-category">
+                <option value="cafe">Cafés</option>
+                <option value="school">Escolas</option>
+                <option value="museum">Museus</option>
+                <option value="restaurant">Restaurantes</option>
+                <option value="library">Bibliotecas</option>
+                <option value="hospital">Hospitais</option>
+              </select>
+              <button type="button" id="poi-btn">Buscar POIs na área visível</button>
+            </div>
+            <p class="hint">Uma consulta por clique, só na área visível. Se o Overpass falhar, os presets e o sorteio continuam.</p>
+          </div>
+
+          <p id="perf-warning" class="warning" role="status" hidden></p>
+          <ul id="point-list" class="point-list" role="list"></ul>
+          <button type="button" id="clear-btn" class="danger">Limpar pontos</button>
+        </div>
+      </details>
+
+      <details class="block" open>
+        <summary>Algoritmo</summary>
+        <div class="block-body">
+          <fieldset>
+            <legend>Animação</legend>
+            <p class="hint">A velocidade é o atraso do movimento. A velocidade máxima pula a animação.</p>
+            <div class="slider">
+              <label for="delay-slider">Velocidade <output id="delay-value" for="delay-slider">300 ms</output></label>
+              <input id="delay-slider" type="range" min="1" max="1000" step="10" value="300">
+            </div>
+            <label class="check" for="full-speed-toggle">
+              <input id="full-speed-toggle" type="checkbox">
+              <span>Velocidade máxima</span>
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>Decisão das formigas</legend>
+            <p class="hint">Alfa pesa o feromônio. Beta pesa a distância curta.</p>
+            <div class="slider">
+              <label for="alpha-slider">Alfa <output id="alpha-value" for="alpha-slider">1</output></label>
+              <input id="alpha-slider" type="range" min="0.1" max="5" step="0.1" value="1">
+            </div>
+            <div class="slider">
+              <label for="beta-slider">Beta <output id="beta-value" for="beta-slider">2</output></label>
+              <input id="beta-slider" type="range" min="0.1" max="5" step="0.1" value="2">
+            </div>
+            <div class="slider">
+              <label for="ants-slider">Formigas <output id="ants-value" for="ants-slider">2</output></label>
+              <input id="ants-slider" type="range" min="1" max="100" step="1" value="2">
+            </div>
+            <div class="slider">
+              <label for="iterations-slider">Iterações <output id="iterations-value" for="iterations-slider">10</output></label>
+              <input id="iterations-slider" type="range" min="1" max="1000" step="1" value="10">
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>Feromônio</legend>
+            <p class="hint">A evaporação apaga a trilha. O reforço premia a melhor rota.</p>
+            <div class="slider">
+              <label for="evaporation-slider">Evaporação <output id="evaporation-value" for="evaporation-slider">0,5</output></label>
+              <input id="evaporation-slider" type="range" min="0.1" max="1" step="0.05" value="0.5">
+            </div>
+            <div class="slider">
+              <label for="pheromone-slider">Feromônio <output id="pheromone-value" for="pheromone-slider">100</output></label>
+              <input id="pheromone-slider" type="range" min="10" max="500" step="10" value="100">
+            </div>
+            <label class="check" for="best-path-toggle">
+              <input id="best-path-toggle" type="checkbox">
+              <span>Reforço da melhor rota</span>
+            </label>
+          </fieldset>
+
+          <div class="actions">
+            <button type="button" id="simulateBtn" class="primary">Simular</button>
+            <button type="button" id="resetBtn" class="quiet">Reiniciar</button>
+          </div>
+        </div>
+      </details>
+
+      <details class="block" open>
+        <summary>Distância</summary>
+        <div class="block-body">
+          <fieldset>
+            <legend>Como medir</legend>
+            <label class="check" for="metric-haversine">
+              <input id="metric-haversine" type="radio" name="metric" value="haversine" checked>
+              <span>Linha reta</span>
+            </label>
+            <p class="hint">Haversine no seu navegador, em quilômetros, com raio de 6371 km.</p>
+            <label class="check" for="metric-osrm">
+              <input id="metric-osrm" type="radio" name="metric" value="osrm">
+              <span>Ruas</span>
+            </label>
+            <p class="hint">O OSRM público calcula a matriz de carro e a geometria só da melhor rota. Se falhar, a conta volta sozinha para a linha reta.</p>
+          </fieldset>
+        </div>
+      </details>
+
+      <details class="block">
+        <summary>Sobre</summary>
+        <div class="block-body info">
+          <p>O caixeiro viajante procura um ciclo curto que visita cada ponto uma vez e volta ao início. Esta página usa otimização por colônia de formigas (ACO) em cima de lugares reais.</p>
+          <p><strong>Alfa</strong> aumenta a chance de seguir feromônio já depositado. <strong>Beta</strong> aumenta a chance de escolher a ligação mais curta. A visibilidade de uma aresta é o inverso da distância.</p>
+          <p><strong>Velocidade</strong> atrasa a animação. <strong>Velocidade máxima</strong> tira esse atraso para chegar logo ao resultado. <strong>Iterações</strong> repetem a busca. <strong>Formigas</strong> são as viajantes de cada rodada.</p>
+          <p><strong>Evaporação</strong> reduz o feromônio a cada rodada. <strong>Feromônio</strong> é a quantidade depositada, proporcional a uma constante dividida pelo comprimento da rota. <strong>Reforço da melhor rota</strong> dá depósito extra à melhor formiga da rodada e à melhor rota já vista.</p>
+          <p>As arestas só aparecem durante a simulação. O verde vira vermelho conforme o feromônio sobe. O rosa é a melhor rota. O amarelo é a formiga. Com muitos pontos, as linhas ficam mais transparentes. Toque a barra no rodapé do mapa para isolar a melhor rota; toque de novo em “Ver todas”.</p>
+          <h2>Fórmulas</h2>
+          <p>Probabilidade de escolher a próxima cidade:</p>
+          <p class="formula">p<sub>ij</sub> = (τ<sub>ij</sub><sup>α</sup> · η<sub>ij</sub><sup>β</sup>) / Σ (τ<sub>il</sub><sup>α</sup> · η<sub>il</sub><sup>β</sup>)</p>
+          <p class="hint">τ é o feromônio e η = 1/d é a visibilidade. A roleta sorteia a cidade com essa probabilidade.</p>
+          <p>Atualização do feromônio:</p>
+          <p class="formula">τ<sub>ij</sub> = (1 − ρ) · τ<sub>ij</sub> + Σ (Q / L<sub>k</sub>)</p>
+          <p class="hint">ρ é a evaporação, Q é a constante de depósito e L<sub>k</sub> é o comprimento da rota da formiga k, em quilômetros.</p>
+          <h2>Créditos</h2>
+          <p>Projeto original da disciplina de IA do Prof. Ney, feito pela equipe Sortphy: Maruan Biasi, Icaro Botelho, Gustavo Martins, Thiago Saraiva e Ricardo Falcão. Código em <a href="https://github.com/sortphy/caixeiro">github.com/sortphy/caixeiro</a> e demonstração em <a href="https://sortphy.github.io/caixeiro/">sortphy.github.io/caixeiro</a>.</p>
+          <p>Este fork, criado por CodyKoInABox, substitui o mapa procedural por mapas reais e mantém o algoritmo. Os dados do mapa são © OpenStreetMap contributors (ODbL). Os tiles e estilos vêm do OpenFreeMap. A busca usa o Photon e, se você pedir, as ruas usam o OSRM público e os POIs usam o Overpass.</p>
+        </div>
+      </details>
+    </aside>
+  </div>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>

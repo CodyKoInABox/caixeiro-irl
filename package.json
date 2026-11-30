@@ -1,0 +1,12 @@
+{
+  "name": "caixeiro-irl",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/geo.test.js tests/aco.test.js tests/overpass.test.js",
+    "serve": "node scripts/serve.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

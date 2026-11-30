@@ -1,0 +1,16 @@
+{
+  "id": "rio",
+  "name": "Rio de Janeiro",
+  "center": { "lng": -43.19, "lat": -22.95 },
+  "zoom": 12,
+  "places": [
+    { "name": "Cristo Redentor", "lng": -43.21046, "lat": -22.95192 },
+    { "name": "Pão de Açúcar", "lng": -43.15616, "lat": -22.94949 },
+    { "name": "Copacabana", "lng": -43.1843, "lat": -22.97197 },
+    { "name": "Maracanã", "lng": -43.23119, "lat": -22.91216 },
+    { "name": "Arcos da Lapa", "lng": -43.17996, "lat": -22.91303 },
+    { "name": "Museu do Amanhã", "lng": -43.1794, "lat": -22.89407 },
+    { "name": "Jardim Botânico", "lng": -43.22335, "lat": -22.96364 },
+    { "name": "Escadaria Selarón", "lng": -43.17945, "lat": -22.91544 }
+  ]
+}
