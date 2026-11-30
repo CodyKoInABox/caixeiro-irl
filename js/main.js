@@ -2,6 +2,7 @@ import { ACO } from './aco.js';
 import {
   DEFAULT_VIEW,
   buildHaversineMatrix,
+  edgeKey,
   haversineKm,
   maxSpanKm,
 } from './geo.js';
@@ -125,6 +126,10 @@ ui.on('search-pick', (place) => {
   input.value = place.label;
 });
 ui.on('theme', (mode) => mapView.setTheme(mode));
+ui.on('metric', () => {
+  if (running) return;
+  ui.setMetric(ui.metricMode());
+});
 ui.on('isolate', () => {
   const next = !ui.isIsolate();
   ui.setIsolate(next);
@@ -157,7 +162,7 @@ function stopAndClear(message) {
   mapView.setIsolate(false);
   mapView.clearSimulation();
   ui.resetStats();
-  ui.setMetric(ui.metricMode() === 'osrm' ? 'osrm' : 'haversine');
+  ui.setMetric(ui.metricMode());
   if (message) ui.setLive(message);
 }
 
@@ -300,33 +305,53 @@ async function simulate() {
   ui.setLive('Simulando…');
   const mode = ui.metricMode();
   let distances = buildHaversineMatrix(all);
-  let used = 'haversine';
+  let geometries = null;
+  let report = null;
 
   if (mode === 'osrm') {
-    ui.setLive('Consultando rotas nas ruas…');
-    const result = await router.matrix(all);
-    if (my !== token) return;
-    distances = result.distances;
-    used = result.fallback ? 'haversine' : 'osrm';
-    if (result.fallback) {
-      ui.banner('route', 'O OSRM não respondeu. Esta simulação usa linha reta (haversine).');
-    } else if (result.partial) {
-      ui.banner('route', 'Algumas ligações não tinham rota de rua e foram medidas em linha reta.');
+    ui.setMetric('osrm');
+    ui.setLive('Consultando a malha viária…');
+    try {
+      report = await router.network(all, {
+        shouldAbort: () => my !== token,
+        onProgress: (text) => {
+          if (my !== token) return;
+          ui.setRoadProgress(text);
+          ui.setLive(text);
+        },
+      });
+    } catch {
+      if (my !== token) return;
+      distances = buildHaversineMatrix(all);
+      report = { source: 'haversine', reason: 'both', distances };
+      ui.banner('route', 'Erro ao consultar as ruas. Esta simulação usa linha reta (haversine).');
     }
+    if (my !== token || report?.aborted) return;
+    distances = report.distances;
+    geometries = report.geometries;
+    const notice = roadNotice(report);
+    if (notice) ui.banner('route', notice);
+  } else {
+    report = { source: 'haversine', chosen: true };
+    router.forget();
   }
 
   if (my !== token) return;
-  effectiveMetric = used;
-  ui.setMetric(used);
-  const serial = mapView.showEdges(all);
+  effectiveMetric = report.source === 'osm' || report.source === 'osrm' ? report.source : 'haversine';
+  ui.setMetric(report.chosen ? 'haversine' : report);
+  const serial = mapView.showEdges(all, geometries);
   await mapView.edgesReady(serial);
   if (my !== token) return;
 
-  const byId = new Map(all.map((point) => [point.id, point]));
   const active = new ACO(all.map((point) => point.id), distances, {
     ...ui.params(),
     onAntMove: async (antId, fromId, toId) => {
       if (my !== token || active.cancelled) return;
+      const spec = await router.ensureGeometry(fromId, toId, {
+        shouldAbort: () => my !== token || active.cancelled,
+      });
+      if (my !== token || active.cancelled) return;
+      if (spec) mapView.setEdgeGeometry(edgeKey(fromId, toId), spec);
       const params = ui.params();
       await mapView.animateAnt(
         antId,
@@ -353,13 +378,7 @@ async function simulate() {
     const result = await active.start();
     if (my !== token || result.cancelled) return;
     ui.setLive('Simulação concluída.');
-    if (used === 'osrm' && result.route?.length > 1) {
-      const ordered = result.route.map((id) => byId.get(id)).filter(Boolean);
-      const geometry = await router.geometry(ordered);
-      if (my !== token) return;
-      if (geometry) mapView.setBestGeometry(geometry);
-      else ui.banner('route', 'A distância veio das ruas, mas o desenho da melhor rota ficou em linha reta.');
-    }
+    if (result.route) mapView.setBestRoute(result.route);
   } catch {
     if (my !== token) return;
     ui.banner('route', 'Erro ao executar a simulação.');
@@ -399,9 +418,48 @@ async function boot() {
     map: mapView.getMap(),
     edgeIds: () => mapView.edgeIds(),
     edgeState: (id) => mapView.getEdgeState(id),
+    edgeGeometry: (id) => mapView.edgeGeometry(id),
     antCount: () => mapView.antCount(),
+    antPositions: () => mapView.antPositions(),
+    place: (lng, lat, name) => {
+      markSeq += 1;
+      const added = points.add({
+        name: name || `Marcação ${markSeq}`,
+        lng,
+        lat,
+        source: 'click',
+      });
+      if (!added.ok) return false;
+      refreshPoints();
+      return true;
+    },
     style: () => mapView.getTheme(),
   };
+}
+
+function roadNotice(report) {
+  if (!report) return null;
+  if (report.source === 'haversine' && report.reason === 'area-both') {
+    return 'A área passa de cerca de 3 km e o OSRM não respondeu. Esta simulação usa linha reta (haversine).';
+  }
+  if (report.source === 'haversine' && report.reason === 'both') {
+    return 'A malha viária e o OSRM não responderam. Esta simulação usa linha reta (haversine).';
+  }
+  if (report.source === 'osrm' && report.reason === 'area') {
+    const extra = report.partial ? ' Algumas ligações ficaram em linha reta.' : '';
+    return `A área dos pontos passa de cerca de 3 km. A métrica é ruas via OSRM.${extra}`;
+  }
+  if (report.source === 'osrm') {
+    const extra = report.partial ? ' Algumas ligações ficaram em linha reta.' : '';
+    return `A malha viária não ficou disponível. A métrica é ruas via OSRM.${extra}`;
+  }
+  if (report.source === 'osm' && report.partial) {
+    return 'Algumas ligações não tinham caminho na malha e foram medidas em linha reta.';
+  }
+  if (report.source === 'osm' && report.farIds?.length) {
+    return 'Algum ponto ficou longe da rua mais próxima. O caminho ainda entra na malha.';
+  }
+  return null;
 }
 
 boot();

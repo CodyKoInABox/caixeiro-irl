@@ -285,6 +285,13 @@ p { text-wrap: pretty; }
   box-shadow: inset 0 0 0 2px #e23b8a;
 }
 
+#road-source {
+  flex-basis: 100%;
+  min-inline-size: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
 .panel {
   grid-area: panel;
   min-inline-size: 0;

@@ -1,4 +1,5 @@
 import { edgeKey } from './geo.js';
+import { measurePath, pointAlong, reversedPath } from './polyline.js';
 import {
   Map as MapLibreMap,
   NavigationControl,
@@ -65,8 +66,10 @@ export function createMap(container, options) {
     antFrame: 0,
     tileNotified: false,
     edgeById: new Map(),
+    travel: new Map(),
     levels: new Map(),
     bestKeys: new Set(),
+    bestRoute: null,
     antPositions: new Map(),
     pointCollection: EMPTY,
     edgeCollection: EMPTY,
@@ -381,11 +384,13 @@ export function createMap(container, options) {
     pushSource('points', state.pointCollection);
   };
 
-  view.showEdges = (points) => {
+  view.showEdges = (points, geometryByKey = null) => {
     state.edgeSerial += 1;
     state.edgeById = new Map();
+    state.travel = new Map();
     state.levels = new Map();
     state.bestKeys = new Set();
+    state.bestRoute = null;
     state.hasStreet = false;
     state.bestCollection = EMPTY;
     state.dense = points.length > 15;
@@ -393,20 +398,20 @@ export function createMap(container, options) {
     let id = 0;
     for (let index = 0; index < points.length; index += 1) {
       for (let other = index + 1; other < points.length; other += 1) {
-        const from = points[index];
-        const to = points[other];
-        const edgeId = edgeKey(from.id, to.id);
+        const left = points[index];
+        const right = points[other];
+        const edgeId = edgeKey(left.id, right.id);
+        const spec = normalizeSpec(geometryByKey?.[edgeId], left, right);
+        if (spec.street) state.hasStreet = true;
         const feature = {
           type: 'Feature',
           id,
           properties: { edgeId },
-          geometry: {
-            type: 'LineString',
-            coordinates: [[from.lng, from.lat], [to.lng, to.lat]],
-          },
+          geometry: geometryFromSpec(spec),
         };
         features.push(feature);
         state.edgeById.set(edgeId, feature);
+        state.travel.set(edgeId, makeTravel(spec));
         id += 1;
       }
     }
@@ -437,8 +442,10 @@ export function createMap(container, options) {
     state.edgeSerial += 1;
     state.antSerial += 1;
     state.edgeById = new Map();
+    state.travel = new Map();
     state.levels = new Map();
     state.bestKeys = new Set();
+    state.bestRoute = null;
     state.antPositions = new Map();
     state.hasStreet = false;
     state.edgeCollection = EMPTY;
@@ -467,13 +474,12 @@ export function createMap(container, options) {
   };
 
   view.setBestRoute = (route) => {
+    state.bestRoute = route || null;
     state.bestKeys = new Set();
-    if (!route) {
-      reapplyStates();
-      return;
-    }
-    for (let index = 0; index < route.length - 1; index += 1) {
-      state.bestKeys.add(edgeKey(route[index], route[index + 1]));
+    if (route) {
+      for (let index = 0; index < route.length - 1; index += 1) {
+        state.bestKeys.add(edgeKey(route[index], route[index + 1]));
+      }
     }
     for (const [edgeId, feature] of state.edgeById) {
       paintEdge(feature.id, {
@@ -481,6 +487,19 @@ export function createMap(container, options) {
         best: state.bestKeys.has(edgeId),
       });
     }
+    refreshBestLine();
+  };
+
+  view.setEdgeGeometry = (edgeId, spec) => {
+    const feature = state.edgeById.get(edgeId);
+    if (!feature || !spec?.coordinates || spec.coordinates.length < 2) return;
+    const travel = makeTravel(spec);
+    state.travel.set(edgeId, travel);
+    feature.geometry = geometryFromSpec(spec);
+    if (spec.street) state.hasStreet = true;
+    pushSource('edges', state.edgeCollection);
+    reapplyStates();
+    if (state.bestKeys.has(edgeId)) refreshBestLine();
   };
 
   view.setBestGeometry = (geometry) => {
@@ -508,50 +527,129 @@ export function createMap(container, options) {
 
   view.antCount = () => state.antPositions.size;
 
+  view.antPositions = () => [...state.antPositions.entries()].map(([id, coordinates]) => ({
+    id,
+    lng: coordinates[0],
+    lat: coordinates[1],
+  }));
+
+  view.edgeGeometry = (edgeId) => state.edgeById.get(edgeId)?.geometry || null;
+
   view.animateAnt = (antId, fromId, toId, duration, isCancelled) => {
-    const feature = state.edgeById.get(edgeKey(fromId, toId));
-    if (!feature) return Promise.resolve();
-    const [start, end] = feature.geometry.coordinates;
+    const edgeId = edgeKey(fromId, toId);
+    const travel = state.travel.get(edgeId);
+    const feature = state.edgeById.get(edgeId);
+    if (!travel) return Promise.resolve();
+    const path = travel.fromId === fromId ? travel.forward : travel.backward;
     const ms = reducedMotion() ? 0 : duration;
-    const place = (lng, lat) => {
+    const place = (t) => {
+      const [lng, lat] = pointAlong(path, t);
       state.antPositions.set(antId, [lng, lat]);
       scheduleAnts();
     };
     if (ms <= 16) {
-      place(end[0], end[1]);
+      place(1);
       return Promise.resolve();
     }
-    paintEdge(feature.id, {
-      level: normalize(state.levels.get(feature.properties.edgeId) || 0),
-      best: state.bestKeys.has(feature.properties.edgeId),
-      travel: true,
-    });
+    if (feature) {
+      paintEdge(feature.id, {
+        level: normalize(state.levels.get(feature.properties.edgeId) || 0),
+        best: state.bestKeys.has(feature.properties.edgeId),
+        travel: true,
+      });
+    }
     return new Promise((resolve) => {
       const started = performance.now();
       const step = (now) => {
         if (isCancelled?.()) {
-          paintEdge(feature.id, { travel: false });
+          if (feature) paintEdge(feature.id, { travel: false });
           resolve();
           return;
         }
         const progress = Math.min(1, (now - started) / ms);
-        place(
-          start[0] + (end[0] - start[0]) * progress,
-          start[1] + (end[1] - start[1]) * progress,
-        );
+        place(progress);
         if (progress < 1) requestAnimationFrame(step);
         else {
-          paintEdge(feature.id, {
-            level: normalize(state.levels.get(feature.properties.edgeId) || 0),
-            best: state.bestKeys.has(feature.properties.edgeId),
-            travel: false,
-          });
+          if (feature) {
+            paintEdge(feature.id, {
+              level: normalize(state.levels.get(feature.properties.edgeId) || 0),
+              best: state.bestKeys.has(feature.properties.edgeId),
+              travel: false,
+            });
+          }
           resolve();
         }
       };
       requestAnimationFrame(step);
     });
   };
+
+  function normalizeSpec(spec, left, right) {
+    if (spec?.coordinates?.length >= 2 && spec.fromId && spec.toId) return spec;
+    const from = left.id < right.id ? left : right;
+    const to = left.id < right.id ? right : left;
+    return {
+      coordinates: [[from.lng, from.lat], [to.lng, to.lat]],
+      fromId: from.id,
+      toId: to.id,
+      street: false,
+    };
+  }
+
+  function geometryFromSpec(spec) {
+    if (spec.alternate?.length >= 2) {
+      return { type: 'MultiLineString', coordinates: [spec.coordinates, spec.alternate] };
+    }
+    return { type: 'LineString', coordinates: spec.coordinates };
+  }
+
+  function makeTravel(spec) {
+    const forward = measurePath(spec.coordinates);
+    const backward = spec.alternate?.length >= 2
+      ? measurePath(spec.alternate)
+      : reversedPath(forward);
+    return {
+      fromId: spec.fromId,
+      toId: spec.toId,
+      forward,
+      backward,
+      street: !!spec.street,
+    };
+  }
+
+  function refreshBestLine() {
+    if (!state.hasStreet || !state.bestRoute || state.bestRoute.length < 2) {
+      if (state.hasStreet) {
+        state.bestCollection = EMPTY;
+        pushSource('best-route', state.bestCollection);
+        applyOpacity();
+      }
+      return;
+    }
+    const coordinates = [];
+    for (let index = 0; index < state.bestRoute.length - 1; index += 1) {
+      const fromId = state.bestRoute[index];
+      const toId = state.bestRoute[index + 1];
+      const travel = state.travel.get(edgeKey(fromId, toId));
+      if (!travel) continue;
+      const path = travel.fromId === fromId ? travel.forward : travel.backward;
+      const part = path.coordinates;
+      if (!part?.length) continue;
+      if (!coordinates.length) coordinates.push(...part);
+      else coordinates.push(...part.slice(1));
+    }
+    if (coordinates.length < 2) return;
+    state.bestCollection = {
+      type: 'FeatureCollection',
+      features: [{
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'LineString', coordinates },
+      }],
+    };
+    pushSource('best-route', state.bestCollection);
+    applyOpacity();
+  }
 
   function scheduleAnts() {
     if (state.antFrame) return;
