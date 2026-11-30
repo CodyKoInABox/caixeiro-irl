@@ -131,6 +131,21 @@ export function buildRoadGraph(elements, options = {}) {
   return graph;
 }
 
+/** Polilinhas de cada trecho, uma vez por par de nós, para desenhar a rede. */
+export function graphLines(graph) {
+  const lines = [];
+  const seen = new Set();
+  for (const [from, list] of graph.adj) {
+    for (const arc of list) {
+      const key = from < arc.to ? `${from}|${arc.to}` : `${arc.to}|${from}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (arc.coordinates?.length >= 2) lines.push(arc.coordinates);
+    }
+  }
+  return lines;
+}
+
 export function contractGraph(graph) {
   let guard = graph.nodes.size;
   while (guard > 0) {
@@ -231,8 +246,12 @@ export async function buildRoadMatrix(points, graph, options = {}) {
     const linked = linkPair(graph, from, to, snapById, pointById);
     distances[key] = linked.km;
     geometries[key] = linked.geometry;
-    if (linked.street) streetPairs += 1;
-    else partial = true;
+    if (linked.street) {
+      streetPairs += 1;
+      options.onRoute?.(linked.geometry.coordinates);
+    } else {
+      partial = true;
+    }
     if (linked.far) {
       if (!farIds.includes(from.id)) farIds.push(from.id);
       if (!farIds.includes(to.id)) farIds.push(to.id);

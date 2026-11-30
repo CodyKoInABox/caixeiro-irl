@@ -17,12 +17,18 @@ import {
   randomCoordinates,
 } from './places.js';
 import { createRouter } from './routing.js';
+import { createStreetBuild } from './streetBuild.js';
+import { graphLines } from './roads.js';
 import { createUI } from './ui.js';
 
 const ui = createUI();
 const points = createPoints();
 const overpass = createOverpass();
 const router = createRouter();
+const build = createStreetBuild({
+  render: (network, routes) => mapView.paintBuild(network, routes),
+  reducedMotion: () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+});
 
 function renderedTheme() {
   const content = document.querySelector('meta[name="color-scheme"]')?.content;
@@ -153,6 +159,12 @@ function hadWork() {
   return running || ui.hasResult() || mapView.hasEdges();
 }
 
+function clearBuild() {
+  build.clear();
+  mapView.resetBuild();
+  ui.setMapStage(null);
+}
+
 function stopAndClear(message) {
   token += 1;
   aco?.cancel();
@@ -164,6 +176,7 @@ function stopAndClear(message) {
   ui.setIsolate(false);
   mapView.setIsolate(false);
   mapView.clearSimulation();
+  clearBuild();
   ui.resetStats();
   ui.setMetric(ui.metricMode());
   if (message) {
@@ -319,6 +332,7 @@ async function simulate() {
   ui.setLive('Simulando…');
   ui.setBusy(true);
   ui.setProgress(0, 'Preparando simulação…');
+  clearBuild();
   const settings = ui.params();
   ui.logActivity(
     `Simulação iniciada: ${all.length} pontos, ${settings.numAnts} formigas, ${settings.maxIterations} iterações${settings.isFullSpeed ? ' (velocidade máxima)' : ''}`,
@@ -340,6 +354,13 @@ async function simulate() {
           ui.setRoadProgress(text);
           ui.setLive(text);
           ui.setProgress(null, text);
+          ui.setMapStage(text);
+        },
+        onNetwork: (graph) => {
+          if (my === token) build.addNetwork(graphLines(graph));
+        },
+        onRoute: (coords) => {
+          if (my === token) build.addRoute(coords);
         },
       });
     } catch {
@@ -353,6 +374,12 @@ async function simulate() {
     geometries = report.geometries;
     const notice = roadNotice(report);
     if (notice) ui.banner('route', notice);
+    if (!build.idle()) ui.setMapStage('Desenhando as ruas…');
+    await build.settle(1200);
+    if (my !== token) return;
+    mapView.fadeBuild();
+    build.stop();
+    ui.setMapStage(null);
   } else {
     report = { source: 'haversine', chosen: true };
     router.forget();

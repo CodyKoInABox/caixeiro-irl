@@ -75,6 +75,8 @@ export function createMap(container, options) {
     edgeCollection: EMPTY,
     antCollection: EMPTY,
     bestCollection: EMPTY,
+    buildNetwork: EMPTY,
+    buildRoutes: EMPTY,
   };
 
   const map = new MapLibreMap({
@@ -155,6 +157,8 @@ export function createMap(container, options) {
 
   function installLayers() {
     if (map.getSource('points')) return;
+    map.addSource('build-network', { type: 'geojson', data: state.buildNetwork });
+    map.addSource('build-routes', { type: 'geojson', data: state.buildRoutes });
     map.addSource('edges', { type: 'geojson', data: state.edgeCollection });
     map.addSource('best-route', { type: 'geojson', data: state.bestCollection });
     map.addSource('points', { type: 'geojson', data: state.pointCollection });
@@ -162,6 +166,32 @@ export function createMap(container, options) {
 
     const ink = state.theme === 'dark' ? '#f4efe6' : '#1c1914';
     const halo = state.theme === 'dark' ? '#101418' : '#fffdf8';
+
+    map.addLayer({
+      id: 'build-network-line',
+      type: 'line',
+      source: 'build-network',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': state.theme === 'dark' ? '#8ea2b4' : '#6d6252',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.7, 15, 1.8],
+        'line-opacity': 0.5,
+        'line-opacity-transition': { duration: 400 },
+      },
+    });
+
+    map.addLayer({
+      id: 'build-routes-line',
+      type: 'line',
+      source: 'build-routes',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#0ea5e9',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2, 15, 4.5],
+        'line-opacity': 0.9,
+        'line-opacity-transition': { duration: 400 },
+      },
+    });
 
     map.addLayer({
       id: 'edges-line',
@@ -253,6 +283,8 @@ export function createMap(container, options) {
     pushSource('edges', state.edgeCollection);
     pushSource('ants', state.antCollection);
     pushSource('best-route', state.bestCollection);
+    pushSource('build-network', state.buildNetwork);
+    pushSource('build-routes', state.buildRoutes);
   }
 
   function pushSource(id, data) {
@@ -463,6 +495,22 @@ export function createMap(container, options) {
 
   view.hasEdges = () => state.edgeById.size > 0;
 
+  view.paintBuild = (network, routes) => {
+    state.buildNetwork = network || EMPTY;
+    state.buildRoutes = routes || EMPTY;
+    pushSource('build-network', state.buildNetwork);
+    pushSource('build-routes', state.buildRoutes);
+  };
+
+  view.fadeBuild = () => {
+    setBuildOpacity(0);
+  };
+
+  view.resetBuild = () => {
+    setBuildOpacity(null);
+    view.paintBuild(EMPTY, EMPTY);
+  };
+
   view.setPheromone = (edgeId, level) => {
     state.levels.set(edgeId, level);
     const feature = state.edgeById.get(edgeId);
@@ -583,6 +631,13 @@ export function createMap(container, options) {
       requestAnimationFrame(step);
     });
   };
+
+  function setBuildOpacity(value) {
+    const layers = [['build-network-line', 0.5], ['build-routes-line', 0.9]];
+    for (const [id, base] of layers) {
+      if (map.getLayer(id)) map.setPaintProperty(id, 'line-opacity', value ?? base);
+    }
+  }
 
   function normalizeSpec(spec, left, right) {
     if (spec?.coordinates?.length >= 2 && spec.fromId && spec.toId) return spec;

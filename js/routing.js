@@ -59,10 +59,12 @@ export function createRouter(options = {}) {
         const graph = await loadGraph(bbox, { onProgress, shouldAbort });
         if (shouldAbort()) return { aborted: true };
         if (graph) {
+          hooks.onNetwork?.(graph);
           onProgress('Calculando caminhos na malha…');
           const matrix = await buildRoadMatrix(points, graph, {
             shouldAbort,
             yieldEvery: options.yieldEvery,
+            onRoute: hooks.onRoute,
             onProgress: (done, total) => {
               onProgress(`Calculando caminhos na malha… ${done.toLocaleString('pt-BR')} de ${total.toLocaleString('pt-BR')}`);
             },
@@ -93,7 +95,7 @@ export function createRouter(options = {}) {
 
     onProgress('Consultando o OSRM…');
     try {
-      const osrm = await osrmNetwork(points, { onProgress, shouldAbort, straight });
+      const osrm = await osrmNetwork(points, { onProgress, shouldAbort, straight, onRoute: hooks.onRoute });
       if (osrm?.aborted || shouldAbort()) return { aborted: true };
       if (osrm) {
         const report = { ...osrm, source: 'osrm', reason: osmFailure || 'overpass' };
@@ -251,6 +253,7 @@ export function createRouter(options = {}) {
         toId: to.id,
         street: true,
       };
+      hooks.onRoute?.(line);
     }
     if (prefetch < pairs.length) partial = true;
     return {

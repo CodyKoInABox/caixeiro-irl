@@ -164,6 +164,38 @@ p { text-wrap: pretty; }
   z-index: 2;
 }
 
+.build-pill {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: 0.6rem;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  background: var(--status-bg);
+  box-shadow: var(--shadow);
+  font-size: 0.85rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.build-dot {
+  inline-size: 0.55rem;
+  block-size: 0.55rem;
+  border-radius: 50%;
+  background: #0ea5e9;
+  animation: build-pulse 1s ease-in-out infinite;
+}
+
+@keyframes build-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
 .map-banners {
   inset-inline: 0.6rem;
   inset-block-start: 0.6rem;
@@ -616,4 +648,5 @@ button:disabled {
 @media (prefers-reduced-motion: reduce) {
   .progress-spinner { animation: none; }
   .progress-fill { transition: none; }
+  .build-dot { animation: none; opacity: 1; }
 }

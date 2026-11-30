@@ -280,6 +280,11 @@ export function createUI() {
     setBusy(busy) {
       $('progress-spinner').hidden = !busy;
     },
+    setMapStage(text) {
+      const pill = $('build-pill');
+      pill.hidden = !text;
+      if (text) $('build-stage').textContent = text;
+    },
     logActivity(message, level = 'info') {
       const log = $('activity-log');
       const item = document.createElement('li');
