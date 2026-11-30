@@ -77,12 +77,6 @@ export function createUI() {
   });
   searchInput.addEventListener('input', () => emit('search', searchInput.value, false));
 
-  document.querySelectorAll('input[name="metric"]').forEach((input) => {
-    input.addEventListener('change', () => {
-      if (input.checked) emit('metric', input.value);
-    });
-  });
-
   function systemScheme() {
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }
@@ -178,9 +172,6 @@ export function createUI() {
     poiCategory() {
       return $('poi-category').value;
     },
-    metricMode() {
-      return document.querySelector('input[name="metric"]:checked')?.value || 'haversine';
-    },
     presetId() {
       return $('preset-select').value;
     },
@@ -219,49 +210,38 @@ export function createUI() {
       $('iteration').textContent = '0';
       $('best-distance').textContent = '—';
     },
-    setMetric(metric) {
+    setMetric(report) {
       const label = $('metric-label');
       const source = $('road-source');
-      const report = typeof metric === 'string' ? { source: metric, chosen: metric === 'haversine' } : (metric || { source: 'haversine', chosen: true });
-      const kind = report.source || 'haversine';
-      if (kind === 'haversine' && report.chosen) {
-        label.textContent = 'linha reta';
-        document.documentElement.dataset.metric = 'haversine';
+      const kind = report?.source || 'pending';
+      document.documentElement.dataset.metric = kind;
+      source.hidden = false;
+      if (kind === 'pending') {
+        label.textContent = 'ruas';
         source.hidden = true;
         source.textContent = '';
         return;
       }
-      if (kind === 'osrm' && !report.reason && !report.distances) {
-        label.textContent = 'ruas';
-        document.documentElement.dataset.metric = 'osrm';
-        source.hidden = false;
-        source.textContent = 'ordem: malha OSM → OSRM → linha reta';
-        return;
-      }
       if (kind === 'osm') {
         label.textContent = 'ruas (malha OSM)';
-        document.documentElement.dataset.metric = 'osm';
-        source.hidden = false;
-        source.textContent = report.partial
-          ? 'ordem: malha OSM, com ligações em linha reta'
-          : 'ordem: malha OSM';
+        source.textContent = 'ordem: malha OSM';
         return;
       }
       if (kind === 'osrm') {
         label.textContent = 'ruas via OSRM';
-        document.documentElement.dataset.metric = 'osrm';
-        source.hidden = false;
         source.textContent = report.reason === 'area'
           ? 'ordem: área acima de 3 km → OSRM'
-          : 'ordem: malha indisponível → OSRM';
+          : report.reason === 'partial'
+            ? 'ordem: malha sem todos os pares → OSRM'
+            : 'ordem: malha indisponível → OSRM';
         return;
       }
-      label.textContent = 'linha reta';
-      document.documentElement.dataset.metric = 'haversine';
-      source.hidden = false;
+      label.textContent = 'indisponível';
       source.textContent = report.reason === 'area-both'
-        ? 'ordem: área acima de 3 km → OSRM indisponível → linha reta'
-        : 'ordem: malha indisponível → OSRM indisponível → linha reta';
+        ? 'ordem: área acima de 3 km → OSRM indisponível'
+        : report.reason === 'gaps'
+          ? 'ordem: malha sem caminho para todos os pares → OSRM indisponível'
+          : 'ordem: malha indisponível → OSRM indisponível';
     },
     setRoadProgress(text) {
       const source = $('road-source');
@@ -279,6 +259,11 @@ export function createUI() {
     },
     setBusy(busy) {
       $('progress-spinner').hidden = !busy;
+    },
+    setMapStage(text) {
+      const pill = $('build-pill');
+      pill.hidden = !text;
+      if (text) $('build-stage').textContent = text;
     },
     logActivity(message, level = 'info') {
       const log = $('activity-log');

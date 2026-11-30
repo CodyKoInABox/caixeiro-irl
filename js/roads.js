@@ -131,6 +131,21 @@ export function buildRoadGraph(elements, options = {}) {
   return graph;
 }
 
+/** Polilinhas de cada trecho, uma vez por par de nós, para desenhar a rede. */
+export function graphLines(graph) {
+  const lines = [];
+  const seen = new Set();
+  for (const [from, list] of graph.adj) {
+    for (const arc of list) {
+      const key = from < arc.to ? `${from}|${arc.to}` : `${arc.to}|${from}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (arc.coordinates?.length >= 2) lines.push(arc.coordinates);
+    }
+  }
+  return lines;
+}
+
 export function contractGraph(graph) {
   let guard = graph.nodes.size;
   while (guard > 0) {
@@ -229,10 +244,14 @@ export async function buildRoadMatrix(points, graph, options = {}) {
     const to = left.id < right.id ? right : left;
     const key = edgeKey(from.id, to.id);
     const linked = linkPair(graph, from, to, snapById, pointById);
-    distances[key] = linked.km;
-    geometries[key] = linked.geometry;
-    if (linked.street) streetPairs += 1;
-    else partial = true;
+    if (linked.street) {
+      distances[key] = linked.km;
+      geometries[key] = linked.geometry;
+      streetPairs += 1;
+      options.onRoute?.(linked.geometry.coordinates);
+    } else {
+      partial = true;
+    }
     if (linked.far) {
       if (!farIds.includes(from.id)) farIds.push(from.id);
       if (!farIds.includes(to.id)) farIds.push(to.id);
@@ -257,24 +276,15 @@ export async function buildRoadMatrix(points, graph, options = {}) {
   };
 }
 
+/**
+ * Caminho pela malha entre dois pontos. Sem caminho nos dois sentidos,
+ * o par fica de fora: não há distância de rua e nada é desenhado.
+ */
 function linkPair(graph, from, to, snapById, pointById) {
-  const straightKm = Math.max(haversineKm(from, to), 0.0001);
-  const straight = {
-    km: straightKm,
-    street: false,
-    far: false,
-    geometry: {
-      coordinates: [[from.lng, from.lat], [to.lng, to.lat]],
-      fromId: from.id,
-      toId: to.id,
-      street: false,
-    },
-  };
   const snapFrom = snapById.get(from.id);
   const snapTo = snapById.get(to.id);
   if (!snapFrom?.nodeId || !snapTo?.nodeId) {
-    straight.far = true;
-    return straight;
+    return { street: false, far: true };
   }
   const far = !!(snapFrom.far || snapTo.far);
   const forward = directedPath(graph, snapFrom, snapTo, pointById.get(from.id), pointById.get(to.id));
@@ -283,8 +293,7 @@ function linkPair(graph, from, to, snapById, pointById) {
   if (forward) lengths.push(forward.meters);
   if (backward) lengths.push(backward.meters);
   if (!lengths.length) {
-    straight.far = far;
-    return straight;
+    return { street: false, far };
   }
   const meters = lengths.reduce((sum, value) => sum + value, 0) / lengths.length;
   let coordinates;

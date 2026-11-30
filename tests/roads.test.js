@@ -115,7 +115,8 @@ test('matriz viária usa o caminho legal com a curva e marca ponto longe da malh
   const straight = haversineKm(points[0], points[1]);
   assert.ok(matrix.distances[key] > straight);
   const farKey = edgeKey('a', 'z');
-  assert.equal(matrix.geometries[farKey].street, false);
+  assert.equal(matrix.distances[farKey], undefined);
+  assert.equal(matrix.geometries[farKey], undefined);
   assert.equal(matrix.partial, true);
   assert.ok(matrix.farIds.includes('z'));
   assert.equal(matrix.usable, true);
