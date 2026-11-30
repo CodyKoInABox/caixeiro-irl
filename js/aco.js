@@ -39,6 +39,16 @@ class ACO {
       this.onAntMove = options.onAntMove || (() => {});
       this.onPheromoneUpdate = options.onPheromoneUpdate || (() => {});
       this.onIterationComplete = options.onIterationComplete || (() => {});
+      this.onProgress = options.onProgress || (() => {});
+    }
+
+    reportProgress(stage, fraction) {
+      this.onProgress({
+        stage,
+        iteration: this.currentIteration + 1,
+        maxIterations: this.maxIterations,
+        fraction
+      });
     }
   
     getEdgeKey(cityA, cityB) {
@@ -93,6 +103,8 @@ class ACO {
         });
       }
   
+      this.reportProgress('ants', 0);
+
       // Move ants until all cities are visited
       for (let stepCount = 1; stepCount < this.numCities; stepCount++) {
         for (const ant of this.ants) {
@@ -111,6 +123,7 @@ class ACO {
             ant.visited.add(nextCity);
           }
         }
+        this.reportProgress('ants', stepCount / this.numCities);
       }
       
       // Complete the tours by returning to start
@@ -128,6 +141,7 @@ class ACO {
       }
       
       // Update pheromones
+      this.reportProgress('pheromones', 0);
       await this.updatePheromones();
       
       // Update best route

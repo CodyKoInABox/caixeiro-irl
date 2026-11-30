@@ -41,6 +41,12 @@ document.addEventListener('DOMContentLoaded', function() {
     const cityCountInput = document.getElementById('city-count');
     const generateMapBtn = document.getElementById('generate-map-btn');
     const genWarningElement = document.getElementById('gen-warning');
+    const progressSpinner = document.getElementById('progress-spinner');
+    const progressStage = document.getElementById('progress-stage');
+    const progressPercent = document.getElementById('progress-percent');
+    const progressTrack = document.getElementById('progress-track');
+    const progressBar = document.getElementById('progress-bar');
+    const activityLog = document.getElementById('activity-log');
     
     // Initialize city generator
     const cityGenerator = new CityGenerator();
@@ -230,6 +236,56 @@ document.addEventListener('DOMContentLoaded', function() {
     // Set up the highlight effect
     setupBestPathHighlight();
   
+    // Progress panel helpers
+    const MAX_LOG_ENTRIES = 200;
+
+    function setProgress(fraction, label) {
+      if (fraction !== null) {
+        const percent = Math.round(Math.min(Math.max(fraction, 0), 1) * 100);
+        progressBar.style.width = `${percent}%`;
+        progressTrack.setAttribute('aria-valuenow', String(percent));
+        progressPercent.textContent = `${percent}%`;
+      }
+      if (label) {
+        progressStage.textContent = label;
+      }
+    }
+
+    function setBusy(busy) {
+      progressSpinner.hidden = !busy;
+    }
+
+    function logActivity(message, level = 'info') {
+      const item = document.createElement('li');
+      const stamp = document.createElement('span');
+      stamp.className = 'log-time';
+      stamp.textContent = new Date().toLocaleTimeString('pt-BR');
+      const text = document.createElement('span');
+      text.textContent = message;
+      if (level !== 'info') {
+        text.className = `log-${level}`;
+      }
+      item.append(stamp, text);
+      activityLog.appendChild(item);
+      while (activityLog.children.length > MAX_LOG_ENTRIES) {
+        activityLog.firstElementChild.remove();
+      }
+      activityLog.scrollTop = activityLog.scrollHeight;
+    }
+
+    // Lets the browser paint a pending progress state before synchronous work blocks the page
+    function nextPaint() {
+      return new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    }
+
+    function handleProgress({ stage, iteration, maxIterations: total, fraction }) {
+      const overall = ((iteration - 1) + fraction) / total;
+      const stageText = stage === 'pheromones'
+        ? 'atualizando feromônios'
+        : 'formigas percorrendo as cidades';
+      setProgress(overall, `Iteração ${iteration}/${total}: ${stageText}`);
+    }
+
     // Handle iteration complete
     function handleIterationComplete(iteration, bestRoute, bestDistance) {
       if (iterationElement) {
@@ -239,6 +295,10 @@ document.addEventListener('DOMContentLoaded', function() {
       if (bestDistanceElement && bestDistance !== Infinity) {
         bestDistanceElement.textContent = bestDistance.toFixed(2);
       }
+
+      setProgress(iteration / maxIterations, `Iteração ${iteration}/${maxIterations} concluída`);
+      const bestText = bestDistance === Infinity ? '-' : bestDistance.toFixed(2);
+      logActivity(`Iteração ${iteration}/${maxIterations} concluída. Melhor distância: ${bestText}`);
       
       // Show best route so far
       if (bestRoute) {
@@ -258,7 +318,11 @@ document.addEventListener('DOMContentLoaded', function() {
       
       isRunning = true;
       simulateBtn.disabled = true;
+      generateMapBtn.disabled = true;
       simulateBtn.textContent = 'Executando...';
+      setBusy(true);
+      setProgress(0, 'Preparando simulação...');
+      logActivity(`Simulação iniciada: ${cityIds.length} cidades, ${numAnts} formigas, ${maxIterations} iterações${isFullSpeed ? ' (velocidade máxima)' : ''}`);
       
       if (statusElement) {
         statusElement.textContent = isFullSpeed ? 
@@ -291,17 +355,21 @@ document.addEventListener('DOMContentLoaded', function() {
         onAntMove: handleAntMove,
         onPheromoneUpdate: handlePheromoneUpdate,
         onIterationComplete: handleIterationComplete,
+        onProgress: handleProgress,
         iterationDelay: delayMs * 1.5 // Use a slightly longer delay between iterations
       });
       
       try {
         // Run the algorithm
         const result = await simulation.start();
+        const routeText = result.route ? result.route.join(' → ') : '-';
         
         // Show final result
         if (statusElement) {
-          statusElement.textContent = `Simulação concluída! Melhor rota: ${result.route.join(' → ')}`;
+          statusElement.textContent = `Simulação concluída! Melhor rota: ${routeText}`;
         }
+        setProgress(1, 'Simulação concluída');
+        logActivity(`Concluída. Melhor rota: ${routeText}`, 'success');
         
         // Final best path is already highlighted by the handleIterationComplete
       } catch (error) {
@@ -309,10 +377,14 @@ document.addEventListener('DOMContentLoaded', function() {
         if (statusElement) {
           statusElement.textContent = 'Erro ao executar a simulação';
         }
+        setProgress(null, 'Erro na simulação');
+        logActivity(`Erro: ${error.message}`, 'error');
       } finally {
         isRunning = false;
         simulateBtn.disabled = false;
+        generateMapBtn.disabled = false;
         simulateBtn.textContent = 'Simular';
+        setBusy(false);
       }
     }
   
@@ -340,10 +412,12 @@ document.addEventListener('DOMContentLoaded', function() {
       if (bestDistanceElement) {
         bestDistanceElement.textContent = '-';
       }
+
+      setProgress(0, 'Aguardando simulação');
     }
     
     // Generate a new random map
-    function generateNewMap() {
+    async function generateNewMap() {
       const cityCount = parseInt(cityCountInput.value);
       
       if (cityCount < 4 || cityCount > 100) {
@@ -352,27 +426,41 @@ document.addEventListener('DOMContentLoaded', function() {
       }
       
       genWarningElement.textContent = '';
-      
-      // Reset any simulation
-      resetVisualization();
-      
-      // Generate new map
-      currentMap = cityGenerator.generateMap(cityCount);
-      cityIds = currentMap.ids;
-      distances = currentMap.distances;
-      
-      // Update the map visualization
-      cityGenerator.replaceMap(currentMap);
-      
-      // Update ant count based on new city count
-      numAnts = Math.floor(cityIds.length / 2);
-      if (antsSlider) {
-        antsSlider.value = numAnts;
-        antsValue.textContent = numAnts;
-      }
-      
-      if (statusElement) {
-        statusElement.textContent = `Mapa gerado com ${cityCount} cidades. Pronto para simular.`;
+      generateMapBtn.disabled = true;
+      setBusy(true);
+      setProgress(0, `Gerando mapa com ${cityCount} cidades...`);
+      await nextPaint();
+
+      try {
+        const startedAt = performance.now();
+        
+        // Reset any simulation
+        resetVisualization();
+        
+        // Generate new map
+        currentMap = cityGenerator.generateMap(cityCount);
+        cityIds = currentMap.ids;
+        distances = currentMap.distances;
+        
+        // Update the map visualization
+        cityGenerator.replaceMap(currentMap);
+        
+        // Update ant count based on new city count
+        numAnts = Math.floor(cityIds.length / 2);
+        if (antsSlider) {
+          antsSlider.value = numAnts;
+          antsValue.textContent = numAnts;
+        }
+        
+        const elapsed = performance.now() - startedAt;
+        setProgress(1, 'Mapa pronto');
+        if (statusElement) {
+          statusElement.textContent = `Mapa gerado com ${cityCount} cidades. Pronto para simular.`;
+        }
+        logActivity(`Mapa gerado com ${cityCount} cidades em ${elapsed.toFixed(0)} ms`);
+      } finally {
+        setBusy(false);
+        generateMapBtn.disabled = false;
       }
     }
   
@@ -464,7 +552,10 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     
     if (resetBtn) {
-      resetBtn.addEventListener('click', resetVisualization);
+      resetBtn.addEventListener('click', () => {
+        resetVisualization();
+        logActivity('Visualização reiniciada');
+      });
     }
     
     if (generateMapBtn) {
