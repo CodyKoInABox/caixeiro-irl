@@ -194,14 +194,14 @@ document.addEventListener('DOMContentLoaded', function() {
           
           // Check if we have the best path edges stored
           if (window.bestPathEdges && window.bestPathEdges.length > 0) {
-            // Highlight best path edges directly from our stored array
-            window.bestPathEdges.forEach(path => {
+            const bestPathSet = new Set(window.bestPathEdges);
+            bestPathSet.forEach(path => {
               path.classList.add('highlight-best-path');
             });
             
             // Dim other paths
             document.querySelectorAll('.road').forEach(path => {
-              if (!window.bestPathEdges.includes(path)) {
+              if (!bestPathSet.has(path)) {
                 path.classList.add('dim-other-paths');
               }
             });
@@ -249,9 +249,6 @@ document.addEventListener('DOMContentLoaded', function() {
         
         // Update best path visual
         updateBestPathDisplay(bestRoute);
-        
-        // Refresh the highlight effect setup
-        setupBestPathHighlight();
       }
     }
   

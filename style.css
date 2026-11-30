@@ -503,6 +503,15 @@ svg {
   transition: all 0.3s ease;
 }
 
+/* Edge hover: dim every road except the hovered one (toggled by ui.js) */
+#map-container.is-hovering-edge .road:not(.is-hovered) {
+  opacity: 0.3;
+  stroke-width: 1px;
+}
+#map-container .road.is-hovered {
+  stroke-width: 4px;
+}
+
 /* Road hover effects */
 .road.road-hovered {
   stroke-width: 4px !important;

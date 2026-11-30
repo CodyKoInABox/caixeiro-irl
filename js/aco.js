@@ -6,6 +6,7 @@ class ACO {
       this.cities = cities;
       this.distances = distances;
       this.numCities = cities.length;
+      this.edgeKeyCache = new Map();
       
       // Parameters
       this.alpha = options.alpha || 1; // Pheromone importance
@@ -41,8 +42,17 @@ class ACO {
     }
   
     getEdgeKey(cityA, cityB) {
-      // Create a consistent key for edge, regardless of direction
-      return [cityA, cityB].sort().join('-');
+      let row = this.edgeKeyCache.get(cityA);
+      if (!row) {
+        row = new Map();
+        this.edgeKeyCache.set(cityA, row);
+      }
+      let key = row.get(cityB);
+      if (key === undefined) {
+        key = [cityA, cityB].sort().join('-');
+        row.set(cityB, key);
+      }
+      return key;
     }
   
     async start() {
@@ -78,6 +88,7 @@ class ACO {
           id: i,
           currentCity: startCity,
           visitedCities: [startCity],
+          visited: new Set([startCity]),
           totalDistance: 0
         });
       }
@@ -97,6 +108,7 @@ class ACO {
             
             ant.currentCity = nextCity;
             ant.visitedCities.push(nextCity);
+            ant.visited.add(nextCity);
           }
         }
       }
@@ -128,7 +140,7 @@ class ACO {
     }
   
     async chooseNextCity(ant) {
-      const unvisitedCities = this.cities.filter(city => !ant.visitedCities.includes(city));
+      const unvisitedCities = this.cities.filter(city => !ant.visited.has(city));
       
       if (unvisitedCities.length === 0) {
         return null;
