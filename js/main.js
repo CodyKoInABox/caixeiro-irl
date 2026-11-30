@@ -270,7 +270,18 @@ document.addEventListener('DOMContentLoaded', function() {
       while (activityLog.children.length > MAX_LOG_ENTRIES) {
         activityLog.firstElementChild.remove();
       }
-      activityLog.scrollTop = activityLog.scrollHeight;
+      scheduleLogScroll();
+    }
+
+    // Reading scrollHeight forces a synchronous layout, so the scroll is deferred to the next frame
+    let logScrollPending = false;
+    function scheduleLogScroll() {
+      if (logScrollPending) return;
+      logScrollPending = true;
+      requestAnimationFrame(() => {
+        logScrollPending = false;
+        activityLog.scrollTop = activityLog.scrollHeight;
+      });
     }
 
     // Lets the browser paint a pending progress state before synchronous work blocks the page
