@@ -370,6 +370,8 @@ async function simulate() {
     ui.setBusy(false);
     ui.setSpan(null);
     ui.setMapStage(null);
+    mapView.fadeBuild();
+    build.stop();
     ui.setProgress(0, 'Sem distância pelas ruas');
     ui.setLive('Sem distância pelas ruas. A simulação não roda.');
     ui.logActivity('Simulação não iniciada: não há distância pelas ruas para estes pontos.', 'error');
