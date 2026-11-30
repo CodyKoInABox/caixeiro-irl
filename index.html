@@ -63,7 +63,7 @@
           <button type="button" id="isolate-toggle" aria-pressed="false">
             <span>Iteração <strong id="iteration">0</strong></span>
             <span>Melhor distância <strong id="best-distance">—</strong></span>
-            <span>Métrica <strong id="metric-label">linha reta</strong></span>
+            <span>Métrica <strong id="metric-label">ruas</strong></span>
             <span id="road-source" hidden></span>
             <span id="isolate-label">Só a melhor rota</span>
           </button>
@@ -76,7 +76,7 @@
       <details class="block" open>
         <summary>Pontos <span id="point-count">0</span></summary>
         <div class="block-body">
-          <p id="span-line">Maior distância entre pontos: <strong id="span-km">—</strong></p>
+          <p id="span-line">Maior distância pela rua: <strong id="span-km">—</strong></p>
 
           <div class="field">
             <label for="preset-select">Lugares de um preset</label>
@@ -218,11 +218,12 @@
         <summary>Sobre</summary>
         <div class="block-body info">
           <p>O caixeiro viajante procura um ciclo curto que visita cada ponto uma vez e volta ao início. Esta página usa otimização por colônia de formigas (ACO) em cima de lugares reais.</p>
-          <p>Com a métrica “Ruas”, um A* percorre a malha viária e entrega a distância e a polilinha de cada ligação. A colônia escolhe a ordem dos pontos em cima dessa matriz. Cada formiga anda sobre a geometria da rua, não em linha reta.</p>
+          <p>Um A* percorre a malha viária e entrega a distância e a polilinha de cada ligação. A colônia escolhe a ordem dos pontos em cima dessa matriz. Cada formiga anda sobre a geometria da rua. Não há distância em linha reta: sem a malha ou o OSRM, a simulação não roda.</p>
           <p><strong>Alfa</strong> aumenta a chance de seguir feromônio já depositado. <strong>Beta</strong> aumenta a chance de escolher a ligação mais curta. A visibilidade de uma aresta é o inverso da distância.</p>
           <p><strong>Velocidade</strong> atrasa a animação. <strong>Velocidade máxima</strong> tira esse atraso para chegar logo ao resultado. <strong>Iterações</strong> repetem a busca. <strong>Formigas</strong> são as viajantes de cada rodada.</p>
           <p><strong>Evaporação</strong> reduz o feromônio a cada rodada. <strong>Feromônio</strong> é a quantidade depositada, proporcional a uma constante dividida pelo comprimento da rota. <strong>Reforço da melhor rota</strong> dá depósito extra à melhor formiga da rodada e à melhor rota já vista.</p>
           <p>As arestas só aparecem durante a simulação. O verde vira vermelho conforme o feromônio sobe. O rosa é a melhor rota. O amarelo é a formiga. Com muitos pontos, as linhas ficam mais transparentes. Toque a barra no rodapé do mapa para isolar a melhor rota; toque de novo em “Ver todas”.</p>
+          <p>Antes da colônia, o mapa mostra a malha sendo montada: as ruas aparecem em cinza e cada rota calculada ganha um traço azul que cresce. O aviso no topo mostra a etapa. Com “reduzir movimento” ligado no sistema, tudo aparece de uma vez.</p>
           <h2>Fórmulas</h2>
           <p>Probabilidade de escolher a próxima cidade:</p>
           <p class="formula">p<sub>ij</sub> = (τ<sub>ij</sub><sup>α</sup> · η<sub>ij</sub><sup>β</sup>) / Σ (τ<sub>il</sub><sup>α</sup> · η<sub>il</sub><sup>β</sup>)</p>
