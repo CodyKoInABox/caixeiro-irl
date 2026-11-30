@@ -35,23 +35,12 @@ export function haversineKm(a, b) {
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-export function buildHaversineMatrix(points) {
-  const distances = {};
-  for (let i = 0; i < points.length; i += 1) {
-    for (let j = i + 1; j < points.length; j += 1) {
-      const km = haversineKm(points[i], points[j]);
-      distances[edgeKey(points[i].id, points[j].id)] = Math.max(km, 0.0001);
-    }
-  }
-  return distances;
-}
-
-export function maxSpanKm(points) {
-  let max = 0;
-  for (let i = 0; i < points.length; i += 1) {
-    for (let j = i + 1; j < points.length; j += 1) {
-      max = Math.max(max, haversineKm(points[i], points[j]));
-    }
+/** Maior distância de uma matriz de ruas, ou null se ainda não há matriz. */
+export function maxDistanceKm(distances) {
+  let max = null;
+  for (const km of Object.values(distances || {})) {
+    if (!Number.isFinite(km)) continue;
+    max = max === null ? km : Math.max(max, km);
   }
   return max;
 }

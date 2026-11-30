@@ -196,7 +196,7 @@ try {
   check('feromônio no feature-state', painted.level, JSON.stringify(painted));
   check('melhor rota destacada', painted.best, JSON.stringify(painted));
   check('formigas posicionadas', painted.ants > 0, JSON.stringify(painted));
-  check('métrica linha reta', painted.metric.includes('linha reta'));
+  check('métrica ruas na barra', painted.metric.includes('ruas'));
   await page.screenshot({ path: `${shots}/desktop_simulacao.png` });
 
   await page.click('#isolate-toggle');
@@ -273,17 +273,14 @@ try {
   check('reiniciar conserva os pontos', reset.points >= 2, JSON.stringify(reset));
 
   await page.route('**/router.project-osrm.org/**', (route) => route.abort('failed'));
-  await page.locator('#metric-osrm').check();
   await page.click('#simulateBtn');
   await page.waitForFunction(() => !window.__caixeiro.running && document.getElementById('best-distance').textContent !== '—', null, { timeout: 20000 });
   const fallback = await page.evaluate(() => ({
     metric: document.getElementById('metric-label').textContent,
-    radio: document.querySelector('input[name="metric"]:checked')?.value,
     banner: document.querySelector('.banner[data-kind="route"]')?.textContent || '',
     hook: window.__caixeiro.metric,
   }));
-  check('OSRM indisponível cai para haversine', fallback.metric.includes('linha reta') && fallback.hook === 'haversine' && /haversine|linha reta/i.test(fallback.banner), JSON.stringify(fallback));
-  check('opção de ruas permanece marcada', fallback.radio === 'osrm');
+  check('OSRM indisponível não cai para linha reta', fallback.hook !== 'haversine' && !/linha reta/i.test(`${fallback.metric} ${fallback.banner}`), JSON.stringify(fallback));
 
   await page.evaluate(() => window.__caixeiro.map.jumpTo({ center: [-73.9855, 40.758], zoom: 15 }));
   await page.selectOption('#poi-category', 'cafe');
@@ -494,7 +491,6 @@ async function verifyStreets(browser, shotDir) {
     await page.goto(rootUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await waitReady(page);
     await armCorners(page, corners);
-    await page.locator('#metric-osrm').check();
     await setSlider(page, 'iterations-slider', 2);
     await setSlider(page, 'ants-slider', 2);
     await setSlider(page, 'delay-slider', 280);
@@ -573,7 +569,6 @@ async function verifyStreets(browser, shotDir) {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await waitReady(page);
     await armCorners(page, corners);
-    await page.locator('#metric-osrm').check();
     await setSlider(page, 'iterations-slider', 1);
     await setSlider(page, 'ants-slider', 1);
     await setSlider(page, 'delay-slider', 40);
@@ -588,8 +583,7 @@ async function verifyStreets(browser, shotDir) {
       await page.reload({ waitUntil: 'domcontentloaded' });
       await waitReady(page);
       await armCorners(page, corners);
-      await page.locator('#metric-osrm').check();
-      await setSlider(page, 'iterations-slider', 1);
+        await setSlider(page, 'iterations-slider', 1);
       await setSlider(page, 'ants-slider', 1);
       await setSlider(page, 'delay-slider', 20);
       await page.locator('#full-speed-toggle').check();
@@ -608,18 +602,16 @@ async function verifyStreets(browser, shotDir) {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await waitReady(page);
     await armCorners(page, corners);
-    await page.locator('#metric-osrm').check();
     await setSlider(page, 'iterations-slider', 1);
     await setSlider(page, 'ants-slider', 1);
     await setSlider(page, 'delay-slider', 20);
     await page.locator('#full-speed-toggle').check();
     await page.click('#simulateBtn');
-    await page.waitForFunction(() => !window.__caixeiro.running && document.getElementById('best-distance').textContent !== '—', null, { timeout: 20000 });
-    const straight = await roadStatus(page);
-    const straightEdges = straight.edges.every((geometry) => geometry?.type === 'LineString' && geometry.coordinates.length === 2);
-    check('malha e OSRM indisponíveis caem para haversine', straight.metric.includes('linha reta') && straight.hook === 'haversine' && /linha reta|haversine/i.test(straight.banner) && /linha reta/.test(straight.source), JSON.stringify(straight));
-    check('queda para haversine desenha retas', straightEdges, `arestas ${straight.edges.length}`);
-    check('opção de ruas continua marcada no fallback', straight.radio === 'osrm');
+    await page.waitForFunction(() => !window.__caixeiro.running && document.getElementById('metric-label').textContent === 'indisponível', null, { timeout: 20000 });
+    const unavailable = await roadStatus(page);
+    check('malha e OSRM indisponíveis deixam a métrica indisponível', unavailable.hook === 'unavailable' && /não roda/.test(unavailable.banner), JSON.stringify(unavailable));
+    check('sem distância pelas ruas não desenha arestas', unavailable.edges.length === 0, `arestas ${unavailable.edges.length}`);
+    check('sem distância pelas ruas não mostra linha reta', !/linha reta|haversine/i.test(`${unavailable.metric} ${unavailable.source} ${unavailable.banner}`));
   } catch (error) {
     failures.push(`ruas: ${error.stack || error}`);
     console.error(error);
@@ -657,7 +649,6 @@ async function roadStatus(page) {
       source: document.getElementById('road-source').textContent,
       hook: window.__caixeiro.metric,
       banner: document.querySelector('.banner[data-kind="route"]')?.textContent || '',
-      radio: document.querySelector('input[name="metric"]:checked')?.value,
       edges,
     };
   });

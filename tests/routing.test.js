@@ -86,7 +86,7 @@ test('sem malha, a métrica cai para o OSRM com a mesma interface', async () => 
   assert.equal(Object.keys(report.distances).length, 6);
 });
 
-test('sem malha e sem OSRM a matriz volta para a linha reta', async () => {
+test('sem malha e sem OSRM não há distância nem linha reta', async () => {
   const router = createRouter({
     endpoints: ['https://overpass.test/interpreter'],
     osrmBase: 'https://osrm.test',
@@ -96,12 +96,28 @@ test('sem malha e sem OSRM a matriz volta para a linha reta', async () => {
     },
   });
   const report = await router.network(midtown.slice(0, 2));
-  assert.equal(report.source, 'haversine');
+  assert.equal(report.source, 'unavailable');
   assert.equal(report.reason, 'both');
-  const geometry = Object.values(report.geometries)[0];
-  assert.equal(geometry.street, false);
-  assert.equal(geometry.coordinates.length, 2);
-  assert.ok(report.distances[Object.keys(report.distances)[0]] > 0);
+  assert.equal(report.distances, null);
+  assert.deepEqual(report.geometries, {});
+});
+
+test('ponto longe da malha sem OSRM deixa a matriz indisponível, sem reta', async () => {
+  const river = { id: 'rio', lng: -74.015, lat: 40.76, name: 'Rio' };
+  const router = createRouter({
+    endpoints: ['https://overpass.test/interpreter'],
+    osrmBase: 'https://osrm.test',
+    minGapMs: 0,
+    fetchImpl: async (url) => {
+      if (String(url).includes('overpass.test')) return jsonResponse(fixture);
+      throw new Error('osrm offline');
+    },
+  });
+  const report = await router.network([midtown[0], midtown[2], river]);
+  assert.equal(report.source, 'unavailable');
+  assert.equal(report.reason, 'gaps');
+  assert.equal(report.distances, null);
+  assert.deepEqual(report.geometries, {});
 });
 
 test('área grande demais não consulta a malha e segue para o OSRM', async () => {

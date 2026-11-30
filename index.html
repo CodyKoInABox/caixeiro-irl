@@ -209,16 +209,7 @@
         <div class="block-body">
           <fieldset>
             <legend>Como medir</legend>
-            <label class="check" for="metric-haversine">
-              <input id="metric-haversine" type="radio" name="metric" value="haversine" checked>
-              <span>Linha reta</span>
-            </label>
-            <p class="hint">Haversine no seu navegador, em quilômetros, com raio de 6371 km.</p>
-            <label class="check" for="metric-osrm">
-              <input id="metric-osrm" type="radio" name="metric" value="osrm">
-              <span>Ruas</span>
-            </label>
-            <p class="hint">Primeiro entra a malha de ruas do OpenStreetMap, numa área de até cerca de 3 km de lado. O A* acha o caminho de carro entre cada par, como um GPS, e a colônia usa essas distâncias. Se a malha não vier, o OSRM assume a métrica e o desenho. Se os dois falharem, a conta volta para a linha reta. A barra de estado mostra essa ordem.</p>
+            <p class="hint">Só pelas ruas. Primeiro entra a malha de ruas do OpenStreetMap, numa área de até cerca de 3 km de lado. O A* acha o caminho de carro entre cada par, como um GPS, e a colônia usa essas distâncias. Se a malha não vier, o OSRM entra no lugar. Se os dois falharem, a simulação não roda, porque não há distância pelas ruas. A barra de estado mostra essa ordem.</p>
           </fieldset>
         </div>
       </details>

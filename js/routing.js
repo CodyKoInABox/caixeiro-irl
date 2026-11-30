@@ -1,8 +1,9 @@
 /**
- * Métrica das ruas. A ordem é malha OSM (A*) → OSRM → haversine.
- * A matriz e a geometria de cada aresta saem com a mesma forma nos três casos.
+ * Métrica das ruas. A ordem é malha OSM (A*) → OSRM. Sem as duas, a matriz
+ * fica indisponível: nenhuma distância em linha reta entra no lugar.
+ * A matriz e a geometria de cada aresta saem com a mesma forma nos dois casos.
  */
-import { buildHaversineMatrix, edgeKey } from './geo.js';
+import { edgeKey } from './geo.js';
 import { OVERPASS_ENDPOINTS } from './overpass.js';
 import {
   MAX_WAYS,
@@ -47,8 +48,7 @@ export function createRouter(options = {}) {
   async function network(points, hooks = {}) {
     const onProgress = hooks.onProgress || (() => {});
     const shouldAbort = hooks.shouldAbort || (() => false);
-    const straight = haversineReport(points);
-    if (points.length < 2) return straight;
+    if (points.length < 2) return unavailable('both');
 
     const bbox = coverageBbox(points);
     let osmFailure = bbox.tooBig ? 'area' : null;
@@ -70,12 +70,12 @@ export function createRouter(options = {}) {
             },
           });
           if (matrix.aborted || shouldAbort()) return { aborted: true };
-          if (matrix.usable) {
+          if (matrix.usable && !matrix.partial) {
             const report = {
               source: 'osm',
               distances: matrix.distances,
               geometries: matrix.geometries,
-              partial: matrix.partial,
+              partial: false,
               farIds: matrix.farIds,
               reason: null,
               aborted: false,
@@ -83,7 +83,7 @@ export function createRouter(options = {}) {
             remember(points, report);
             return report;
           }
-          osmFailure = 'sparse';
+          osmFailure = matrix.usable ? 'partial' : 'sparse';
         } else if (!osmFailure) {
           osmFailure = 'empty';
         }
@@ -95,7 +95,7 @@ export function createRouter(options = {}) {
 
     onProgress('Consultando o OSRM…');
     try {
-      const osrm = await osrmNetwork(points, { onProgress, shouldAbort, straight, onRoute: hooks.onRoute });
+      const osrm = await osrmNetwork(points, { onProgress, shouldAbort, onRoute: hooks.onRoute });
       if (osrm?.aborted || shouldAbort()) return { aborted: true };
       if (osrm) {
         const report = { ...osrm, source: 'osrm', reason: osmFailure || 'overpass' };
@@ -106,12 +106,8 @@ export function createRouter(options = {}) {
       if (error?.userAbort || shouldAbort()) return { aborted: true };
     }
 
-    const fallback = {
-      ...straight,
-      reason: osmFailure === 'area' ? 'area-both' : 'both',
-    };
-    remember(points, fallback);
-    return fallback;
+    session = null;
+    return unavailable(unavailableReason(osmFailure));
   }
 
   async function ensureGeometry(fromId, toId, hooks = {}) {
@@ -209,7 +205,6 @@ export function createRouter(options = {}) {
     let partial = false;
     if (cached?.canonical === canonical) {
       distances = cached.distances;
-      partial = cached.partial;
     } else {
       const coords = points.map((point) => `${point.lng.toFixed(5)},${point.lat.toFixed(5)}`).join(';');
       let data;
@@ -226,15 +221,13 @@ export function createRouter(options = {}) {
       }
       if (hooks.shouldAbort?.()) return { aborted: true };
       if (data.code !== 'Ok' || !Array.isArray(data.distances)) return null;
-      const built = distancesFromTable(points, data.distances, hooks.straight.distances);
+      const built = distancesFromTable(points, data.distances);
       if (!built) return null;
-      distances = built.distances;
-      partial = built.partial;
-      const entry = { canonical, distances, partial };
-      matrixCache.set(hash, entry);
+      distances = built;
+      matrixCache.set(hash, { canonical, distances });
     }
 
-    const geometries = straightGeometries(points);
+    const geometries = {};
     const pairs = pairList(points);
     const prefetch = Math.min(pairs.length, PREFETCH_PAIRS);
     for (let index = 0; index < prefetch; index += 1) {
@@ -337,35 +330,22 @@ export function createRouter(options = {}) {
   return { network, ensureGeometry, forget };
 }
 
-export function haversineReport(points) {
-  return {
-    source: 'haversine',
-    distances: buildHaversineMatrix(points),
-    geometries: straightGeometries(points),
-    partial: false,
-    farIds: [],
-    reason: null,
-    aborted: false,
-  };
+function unavailableReason(osmFailure) {
+  if (osmFailure === 'area') return 'area-both';
+  if (osmFailure === 'partial') return 'gaps';
+  return 'both';
 }
 
-function straightGeometries(points) {
-  const geometries = {};
-  for (let index = 0; index < points.length; index += 1) {
-    for (let other = index + 1; other < points.length; other += 1) {
-      const left = points[index];
-      const right = points[other];
-      const from = left.id < right.id ? left : right;
-      const to = left.id < right.id ? right : left;
-      geometries[edgeKey(from.id, to.id)] = {
-        coordinates: [[from.lng, from.lat], [to.lng, to.lat]],
-        fromId: from.id,
-        toId: to.id,
-        street: false,
-      };
-    }
-  }
-  return geometries;
+function unavailable(reason) {
+  return {
+    source: 'unavailable',
+    distances: null,
+    geometries: {},
+    partial: true,
+    farIds: [],
+    reason,
+    aborted: false,
+  };
 }
 
 function pairList(points) {
@@ -382,30 +362,26 @@ function pairList(points) {
   return pairs;
 }
 
-function distancesFromTable(points, table, fallback) {
+/** Matriz completa da Table API. Um par sem rota invalida a tabela inteira. */
+function distancesFromTable(points, table) {
   const distances = {};
-  let missing = 0;
-  let total = 0;
   for (let index = 0; index < points.length; index += 1) {
     for (let other = index + 1; other < points.length; other += 1) {
-      total += 1;
-      const key = edgeKey(points[index].id, points[other].id);
-      const pair = pairKm(table, index, other, fallback[key]);
-      distances[key] = pair.km;
-      if (pair.missing) missing += 1;
+      const km = pairKm(table, index, other);
+      if (km === null) return null;
+      distances[edgeKey(points[index].id, points[other].id)] = km;
     }
   }
-  if (total === 0 || missing === total) return null;
-  return { distances, partial: missing > 0 };
+  return distances;
 }
 
-function pairKm(table, index, other, fallback) {
+function pairKm(table, index, other) {
   const forward = table[index]?.[other];
   const back = table[other]?.[index];
   const values = [forward, back].filter((value) => Number.isFinite(value) && value >= 0);
-  if (!values.length) return { km: fallback, missing: true };
+  if (!values.length) return null;
   const meters = values.reduce((sum, value) => sum + value, 0) / values.length;
-  return { km: Math.max(meters / 1000, 0.0001), missing: false };
+  return Math.max(meters / 1000, 0.0001);
 }
 
 function orient(coordinates, canonicalFrom, requestedFrom) {

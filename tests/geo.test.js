@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  buildHaversineMatrix,
   edgeKey,
   haversineKm,
+  maxDistanceKm,
 } from '../js/geo.js';
 
 test('haversine Nova York–Filadélfia fica em torno de 129,6 km', () => {
@@ -30,12 +30,8 @@ test('chave de aresta é ordenada e não depende de hífen no id', () => {
   assert.throws(() => edgeKey('aa', 'aa'), /diferentes/);
 });
 
-test('matriz haversine usa a chave ordenada uma única vez', () => {
-  const points = [
-    { id: 'ny', lat: 40.7128, lng: -74.006 },
-    { id: 'phila', lat: 39.9526, lng: -75.1652 },
-  ];
-  const matrix = buildHaversineMatrix(points);
-  assert.deepEqual(Object.keys(matrix), ['ny|phila']);
-  assert.ok(Math.abs(matrix['ny|phila'] - 129.6) < 0.05);
+test('maior distância vem da matriz de ruas e ignora valores ausentes', () => {
+  assert.equal(maxDistanceKm(null), null);
+  assert.equal(maxDistanceKm({}), null);
+  assert.equal(maxDistanceKm({ 'a|b': 1.2, 'a|c': null, 'b|c': 3.4 }), 3.4);
 });
