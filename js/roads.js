@@ -3,7 +3,7 @@
  * Nós são interseções (e vértices de forma, até a contração).
  * Arestas guardam o comprimento em metros e a polilinha lng/lat.
  */
-import { shortestPath } from './astar.js';
+import { forgetCompiledGraph, shortestPath } from './astar.js';
 import { edgeKey, haversineKm } from './geo.js';
 
 export const HIGHWAY_ALT = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
@@ -146,20 +146,101 @@ export function graphLines(graph) {
   return lines;
 }
 
+/**
+ * Junta trechos sem escolha de desvio. A ordem é a do algoritmo ingênuo:
+ * em cada passo sai o nó mais antigo (ordem de inserção) que ainda pode
+ * ser contraído. O índice de entradas é incremental e os candidatos ficam
+ * num heap por essa ordem, senão cada nó removido reconstruía o índice e
+ * varria o mapa inteiro.
+ */
 export function contractGraph(graph) {
-  let guard = graph.nodes.size;
-  while (guard > 0) {
-    guard -= 1;
-    const incoming = indexIncoming(graph.adj);
-    let did = false;
-    for (const id of graph.nodes.keys()) {
-      if (contractOne(graph, incoming, id)) {
-        did = true;
-        break;
+  forgetCompiledGraph(graph);
+  const incoming = new Map();
+  for (const [from, list] of graph.adj) {
+    for (let index = 0; index < list.length; index += 1) {
+      const arc = list[index];
+      let bucket = incoming.get(arc.to);
+      if (!bucket) {
+        bucket = [];
+        incoming.set(arc.to, bucket);
+      }
+      bucket.push({ from, arc });
+    }
+  }
+
+  const order = [];
+  const indexOf = new Map();
+  for (const id of graph.nodes.keys()) {
+    indexOf.set(id, order.length);
+    order.push(id);
+  }
+
+  const inHeap = new Uint8Array(order.length);
+  const heap = [];
+
+  function heapPush(nodeIndex) {
+    let cursor = heap.length;
+    heap.push(nodeIndex);
+    while (cursor > 0) {
+      const parent = (cursor - 1) >> 1;
+      if (heap[parent] <= heap[cursor]) break;
+      const swap = heap[parent];
+      heap[parent] = heap[cursor];
+      heap[cursor] = swap;
+      cursor = parent;
+    }
+  }
+
+  function heapPop() {
+    const top = heap[0];
+    const last = heap.pop();
+    if (heap.length && last !== undefined) {
+      heap[0] = last;
+      let cursor = 0;
+      const length = heap.length;
+      while (true) {
+        let smallest = cursor;
+        const left = cursor * 2 + 1;
+        const right = left + 1;
+        if (left < length && heap[left] < heap[smallest]) smallest = left;
+        if (right < length && heap[right] < heap[smallest]) smallest = right;
+        if (smallest === cursor) break;
+        const swap = heap[smallest];
+        heap[smallest] = heap[cursor];
+        heap[cursor] = swap;
+        cursor = smallest;
       }
     }
-    if (!did) break;
+    return top;
   }
+
+  function consider(id) {
+    if (!graph.nodes.has(id)) return;
+    const nodeIndex = indexOf.get(id);
+    if (nodeIndex === undefined || inHeap[nodeIndex]) return;
+    if (!mightContract(graph, incoming, id)) return;
+    inHeap[nodeIndex] = 1;
+    heapPush(nodeIndex);
+  }
+
+  for (let nodeIndex = 0; nodeIndex < order.length; nodeIndex += 1) {
+    if (!mightContract(graph, incoming, order[nodeIndex])) continue;
+    inHeap[nodeIndex] = 1;
+    heapPush(nodeIndex);
+  }
+
+  while (heap.length) {
+    const nodeIndex = heapPop();
+    inHeap[nodeIndex] = 0;
+    const id = order[nodeIndex];
+    if (!graph.nodes.has(id)) continue;
+    const affected = contractOne(graph, incoming, id);
+    if (!affected) continue;
+    for (let index = 0; index < affected.length; index += 1) consider(affected[index]);
+  }
+
+  flattenRopes(graph);
+  forgetCompiledGraph(graph);
   return graph;
 }
 
@@ -237,13 +318,18 @@ export async function buildRoadMatrix(points, graph, options = {}) {
     }
   }
   const yieldEvery = options.yieldEvery ?? 3;
+  // Cede o fio para o mapa pintar, mas no máximo umas 60 vezes por segundo.
+  // Ceder a cada par, com o temporizador do navegador, custava mais que o A*.
+  const yieldSliceMs = options.yieldSliceMs ?? 16;
+  let yieldedAt = performance.now();
+  const pathCache = sharedSnap(snaps) ? new Map() : null;
   for (let index = 0; index < pairs.length; index += 1) {
     if (options.shouldAbort?.()) return { aborted: true };
     const [left, right] = pairs[index];
     const from = left.id < right.id ? left : right;
     const to = left.id < right.id ? right : left;
     const key = edgeKey(from.id, to.id);
-    const linked = linkPair(graph, from, to, snapById, pointById);
+    const linked = linkPair(graph, from, to, snapById, pointById, pathCache);
     if (linked.street) {
       distances[key] = linked.km;
       geometries[key] = linked.geometry;
@@ -259,7 +345,11 @@ export async function buildRoadMatrix(points, graph, options = {}) {
     const done = index + 1;
     if (done === pairs.length || done % 5 === 0) options.onProgress?.(done, pairs.length);
     if (yieldEvery > 0 && done % yieldEvery === 0) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      const now = performance.now();
+      if (now - yieldedAt >= yieldSliceMs) {
+        yieldedAt = now;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
     }
   }
   for (const snap of snaps) {
@@ -280,15 +370,15 @@ export async function buildRoadMatrix(points, graph, options = {}) {
  * Caminho pela malha entre dois pontos. Sem caminho nos dois sentidos,
  * o par fica de fora: não há distância de rua e nada é desenhado.
  */
-function linkPair(graph, from, to, snapById, pointById) {
+function linkPair(graph, from, to, snapById, pointById, pathCache) {
   const snapFrom = snapById.get(from.id);
   const snapTo = snapById.get(to.id);
   if (!snapFrom?.nodeId || !snapTo?.nodeId) {
     return { street: false, far: true };
   }
   const far = !!(snapFrom.far || snapTo.far);
-  const forward = directedPath(graph, snapFrom, snapTo, pointById.get(from.id), pointById.get(to.id));
-  const backward = directedPath(graph, snapTo, snapFrom, pointById.get(to.id), pointById.get(from.id));
+  const forward = directedPath(graph, snapFrom, snapTo, pointById.get(from.id), pointById.get(to.id), pathCache);
+  const backward = directedPath(graph, snapTo, snapFrom, pointById.get(to.id), pointById.get(from.id), pathCache);
   const lengths = [];
   if (forward) lengths.push(forward.meters);
   if (backward) lengths.push(backward.meters);
@@ -320,8 +410,32 @@ function linkPair(graph, from, to, snapById, pointById) {
   };
 }
 
-function directedPath(graph, fromSnap, toSnap, fromPoint, toPoint) {
-  const path = shortestPath(graph, fromSnap.nodeId, toSnap.nodeId);
+function sharedSnap(snaps) {
+  const seen = new Set();
+  for (let index = 0; index < snaps.length; index += 1) {
+    const nodeId = snaps[index].nodeId;
+    if (!nodeId) continue;
+    if (seen.has(nodeId)) return true;
+    seen.add(nodeId);
+  }
+  return false;
+}
+
+function cachedPath(cache, graph, fromId, toId) {
+  if (!cache) return shortestPath(graph, fromId, toId);
+  let row = cache.get(fromId);
+  if (!row) {
+    row = new Map();
+    cache.set(fromId, row);
+  }
+  if (row.has(toId)) return row.get(toId);
+  const path = shortestPath(graph, fromId, toId);
+  row.set(toId, path);
+  return path;
+}
+
+function directedPath(graph, fromSnap, toSnap, fromPoint, toPoint, pathCache) {
+  const path = cachedPath(pathCache, graph, fromSnap.nodeId, toSnap.nodeId);
   if (!path) return null;
   const coordinates = stitch(fromPoint, path.coordinates, toPoint);
   return {
@@ -434,16 +548,12 @@ function removeArc(adj, from, to) {
   else adj.delete(from);
 }
 
-function indexIncoming(adj) {
-  const incoming = new Map();
-  for (const [from, list] of adj) {
-    for (const arc of list) {
-      const bucket = incoming.get(arc.to) || [];
-      bucket.push({ from, meters: arc.meters, coordinates: arc.coordinates });
-      incoming.set(arc.to, bucket);
-    }
-  }
-  return incoming;
+function mightContract(graph, incoming, id) {
+  const outs = graph.adj.get(id);
+  const ins = incoming.get(id);
+  const outCount = outs ? outs.length : 0;
+  const inCount = ins ? ins.length : 0;
+  return (outCount === 1 && inCount === 1) || (outCount === 2 && inCount === 2);
 }
 
 function contractOne(graph, incoming, id) {
@@ -452,39 +562,168 @@ function contractOne(graph, incoming, id) {
   if (outs.length === 1 && ins.length === 1) {
     const out = outs[0];
     const inn = ins[0];
-    if (inn.from === out.to || inn.from === id || out.to === id) return false;
-    const coordinates = concatCoordinates(inn.coordinates, out.coordinates);
+    if (inn.from === out.to || inn.from === id || out.to === id) return null;
+    const coordinates = concatRope(inn.arc.coordinates, out.coordinates);
+    const meters = inn.arc.meters + out.meters;
     removeArc(graph.adj, inn.from, id);
+    unlinkIncoming(incoming, id, inn.from);
+    unlinkIncoming(incoming, out.to, id);
     graph.adj.delete(id);
     graph.nodes.delete(id);
-    addArc(graph.adj, inn.from, out.to, inn.meters + out.meters, coordinates);
-    return true;
+    incoming.delete(id);
+    addArcTracked(graph.adj, incoming, inn.from, out.to, meters, coordinates);
+    return [inn.from, out.to];
   }
-  if (outs.length !== 2 || ins.length !== 2) return false;
-  const neighbors = [...new Set(outs.map((arc) => arc.to))];
-  if (neighbors.length !== 2) return false;
-  const [left, right] = neighbors;
-  const inbound = new Set(ins.map((arc) => arc.from));
-  if (inbound.size !== 2 || !inbound.has(left) || !inbound.has(right)) return false;
-  const inLeft = ins.find((arc) => arc.from === left);
-  const inRight = ins.find((arc) => arc.from === right);
-  const outLeft = outs.find((arc) => arc.to === left);
-  const outRight = outs.find((arc) => arc.to === right);
-  if (!inLeft || !inRight || !outLeft || !outRight) return false;
-  const forward = concatCoordinates(inLeft.coordinates, outRight.coordinates);
-  const backward = concatCoordinates(inRight.coordinates, outLeft.coordinates);
+  if (outs.length !== 2 || ins.length !== 2) return null;
+  const left = outs[0].to;
+  const right = outs[1].to;
+  if (left === right) return null;
+  let inLeft = null;
+  let inRight = null;
+  for (let index = 0; index < ins.length; index += 1) {
+    const entry = ins[index];
+    if (entry.from === left && !inLeft) inLeft = entry;
+    else if (entry.from === right && !inRight) inRight = entry;
+  }
+  if (!inLeft || !inRight) return null;
+  const outLeft = outs[0];
+  const outRight = outs[1];
+  const forward = concatRope(inLeft.arc.coordinates, outRight.coordinates);
+  const backward = concatRope(inRight.arc.coordinates, outLeft.coordinates);
   removeArc(graph.adj, left, id);
+  unlinkIncoming(incoming, id, left);
   removeArc(graph.adj, right, id);
+  unlinkIncoming(incoming, id, right);
+  unlinkIncoming(incoming, left, id);
+  unlinkIncoming(incoming, right, id);
   graph.adj.delete(id);
   graph.nodes.delete(id);
-  addArc(graph.adj, left, right, inLeft.meters + outRight.meters, forward);
-  addArc(graph.adj, right, left, inRight.meters + outLeft.meters, backward);
-  return true;
+  incoming.delete(id);
+  addArcTracked(graph.adj, incoming, left, right, inLeft.arc.meters + outRight.meters, forward);
+  addArcTracked(graph.adj, incoming, right, left, inRight.arc.meters + outLeft.meters, backward);
+  return [left, right];
 }
 
-function concatCoordinates(left, right) {
-  if (!left?.length) return (right || []).slice();
-  if (!right?.length) return left.slice();
-  if (samePoint(left[left.length - 1], right[0])) return left.concat(right.slice(1));
-  return left.concat(right);
+function addArcTracked(adj, incoming, from, to, meters, coordinates) {
+  addArc(adj, from, to, meters, coordinates);
+  const list = adj.get(from);
+  if (!list) return;
+  let arc = null;
+  for (let index = 0; index < list.length; index += 1) {
+    if (list[index].to === to) {
+      arc = list[index];
+      break;
+    }
+  }
+  if (!arc) return;
+  let bucket = incoming.get(to);
+  if (!bucket) {
+    bucket = [];
+    incoming.set(to, bucket);
+  }
+  for (let index = 0; index < bucket.length; index += 1) {
+    if (bucket[index].from === from) {
+      bucket[index].arc = arc;
+      return;
+    }
+  }
+  bucket.push({ from, arc });
+}
+
+function unlinkIncoming(incoming, to, from) {
+  const bucket = incoming.get(to);
+  if (!bucket) return;
+  const kept = [];
+  for (let index = 0; index < bucket.length; index += 1) {
+    if (bucket[index].from !== from) kept.push(bucket[index]);
+  }
+  if (kept.length) incoming.set(to, kept);
+  else incoming.delete(to);
+}
+
+const EMPTY_ROPE = { kind: 'leaf', pts: [], from: 0, to: 0, head: null, tail: null, len: 0 };
+
+function asRope(value) {
+  if (!value) return EMPTY_ROPE;
+  if (value.kind === 'leaf' || value.kind === 'link') return value;
+  const len = value.length || 0;
+  if (!len) return EMPTY_ROPE;
+  return {
+    kind: 'leaf',
+    pts: value,
+    from: 0,
+    to: len,
+    head: value[0],
+    tail: value[len - 1],
+    len,
+  };
+}
+
+/** Concatenação em O(1). O achatamento no fim reproduz o concat de arrays. */
+function concatRope(left, right) {
+  const head = asRope(left);
+  const tail = asRope(right);
+  if (!head.len) return tail.len ? tail : head;
+  if (!tail.len) return head;
+  if (samePoint(head.tail, tail.head)) {
+    if (tail.len === 1) return head;
+    return {
+      kind: 'link',
+      left: head,
+      right: tail,
+      skip: 1,
+      head: head.head,
+      tail: tail.tail,
+      len: head.len + tail.len - 1,
+    };
+  }
+  return {
+    kind: 'link',
+    left: head,
+    right: tail,
+    skip: 0,
+    head: head.head,
+    tail: tail.tail,
+    len: head.len + tail.len,
+  };
+}
+
+function flattenRope(node) {
+  if (!node || !node.len) return [];
+  const out = [];
+  const stack = [{ node, skip: 0 }];
+  while (stack.length) {
+    const current = stack.pop();
+    const item = current.node;
+    const skip = current.skip;
+    if (!item || skip >= item.len) continue;
+    if (item.kind === 'leaf') {
+      const pts = item.pts;
+      const end = item.to;
+      for (let index = item.from + skip; index < end; index += 1) out.push(pts[index]);
+      continue;
+    }
+    if (skip < item.left.len) {
+      stack.push({ node: item.right, skip: item.skip });
+      stack.push({ node: item.left, skip });
+    } else {
+      stack.push({ node: item.right, skip: item.skip + (skip - item.left.len) });
+    }
+  }
+  if (out.length !== node.len) {
+    throw new Error(`contração gerou polilinha de ${out.length} pontos, esperado ${node.len}`);
+  }
+  return out;
+}
+
+function flattenRopes(graph) {
+  for (const list of graph.adj.values()) {
+    for (let index = 0; index < list.length; index += 1) {
+      const arc = list[index];
+      const coords = arc.coordinates;
+      if (coords && (coords.kind === 'leaf' || coords.kind === 'link')) {
+        arc.coordinates = flattenRope(coords);
+      }
+    }
+  }
 }
